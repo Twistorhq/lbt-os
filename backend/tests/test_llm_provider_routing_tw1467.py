@@ -11,6 +11,9 @@ These tests pin the fixed behavior:
   - pro routing is unchanged in both provider modes
   - every other plan stays on Ollama regardless of provider setting
   - channel-bot context rows are stripped of names, emails, and notes
+  - expansion/reactivation signals are projected to operational fields
+    before entering bot context (Rosa FAIL round: the signals carried
+    raw customer name and email from revenue_intelligence)
 """
 
 from __future__ import annotations
@@ -18,8 +21,13 @@ from __future__ import annotations
 import pytest
 
 from app.config import settings
-from app.services import ai_audit
-from app.services.messaging import _strip_bot_context_pii, _summarize_row
+from app.services import ai_audit, revenue_intelligence
+from app.services.messaging import (
+    _build_connected_data_context,
+    _project_signals_for_bot_context,
+    _strip_bot_context_pii,
+    _summarize_row,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -117,3 +125,67 @@ def test_summarize_row_never_emits_name_or_notes():
     assert "Jane Homeowner" not in summary
     assert "Gate code 4417" not in summary
     assert "roof replacement" in summary
+
+
+def test_summarize_row_fallback_never_emits_pii_fields():
+    # A row with no preferred key used to fall back to dumping the first
+    # six items verbatim, PII included. The fallback now excludes the
+    # same field set as the strip.
+    row = {"name": "Jane Homeowner", "email": "jane@example.com", "region": "north"}
+    summary = _summarize_row(row)
+    assert "Jane Homeowner" not in summary
+    assert "jane@example.com" not in summary
+    assert "region=north" in summary
+
+
+_SIGNAL_WITH_PII = {
+    "id": "cust-9",
+    "name": "Jane Homeowner",
+    "email": "jane@example.com",
+    "lifetime_value": 4200.0,
+    "total_orders": 5,
+    "days_inactive": 88,
+    "last_purchase_at": "2026-08-01",
+}
+
+
+def test_project_signals_for_bot_context_keeps_only_operational_fields():
+    projected = _project_signals_for_bot_context([_SIGNAL_WITH_PII])
+    assert projected == [
+        {
+            "lifetime_value": 4200.0,
+            "total_orders": 5,
+            "days_inactive": 88,
+            "last_purchase_at": "2026-08-01",
+        }
+    ]
+    # Originals are not mutated; revenue_intelligence keeps name/email
+    # for the org's own UI.
+    assert _SIGNAL_WITH_PII["name"] == "Jane Homeowner"
+
+
+class _ExplodingDb:
+    """Stand-in for the Supabase client: every table read fails, which
+    the context builder tolerates (it degrades to empty sections)."""
+
+    def table(self, _name):
+        raise RuntimeError("no database in unit tests")
+
+
+def test_built_context_never_contains_expansion_signal_name_or_email(monkeypatch):
+    # Rosa's reproduced leak: get_expansion_signals puts each customer's
+    # raw name and email into its signals, and the context builder used
+    # to embed those signals verbatim.
+    monkeypatch.setattr(
+        revenue_intelligence,
+        "get_expansion_signals",
+        lambda db, org_id: {"signals": [_SIGNAL_WITH_PII], "count": 1},
+    )
+    context = _build_connected_data_context(
+        _ExplodingDb(), "org-1", "which customers should we reactivate?"
+    )
+    assert "Jane Homeowner" not in context
+    assert "jane@example.com" not in context
+    # The operational content of the signal still reaches the bot.
+    assert "lifetime_value" in context
+    assert "4200.0" in context

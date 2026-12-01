@@ -1043,6 +1043,26 @@ def _strip_bot_context_pii(rows: list[dict]) -> list[dict]:
     ]
 
 
+# TW-1467 (Rosa FAIL round): revenue_intelligence expansion signals carry
+# customer name and email because the org's own UI shows them. That is a
+# legitimate use inside the org, but the signals must not cross into bot
+# context verbatim: project them to operational fields at this boundary.
+# get_expansion_signals itself is deliberately left unchanged.
+_BOT_CONTEXT_SIGNAL_FIELDS = (
+    "lifetime_value",
+    "total_orders",
+    "days_inactive",
+    "last_purchase_at",
+)
+
+
+def _project_signals_for_bot_context(signals: list[dict]) -> list[dict]:
+    return [
+        {key: signal[key] for key in _BOT_CONTEXT_SIGNAL_FIELDS if key in signal}
+        for signal in signals
+    ]
+
+
 def _build_connected_data_context(db: Client, org_id: str, question: str) -> str:
     from .metrics import (
         get_dashboard_metrics,
@@ -1172,6 +1192,9 @@ def _build_connected_data_context(db: Client, org_id: str, question: str) -> str
         f"- {match['table']}: {match['summary']}"
         for match in fuzzy_matches[:12]
     ]
+    expansion_signals = _project_signals_for_bot_context(
+        (expansion.get("signals") or [])[:8]
+    )
 
     return f"""Available connected data only:
 - Leads: {leads.get('total', 0)} total, {leads.get('won', 0)} won, {leads.get('lost', 0)} lost, {leads.get('conversion_rate_pct', 0)}% conversion, {leads.get('missed_follow_ups', 0)} missed follow-ups.
@@ -1188,7 +1211,7 @@ Revenue intelligence:
 - Speed to lead: {speed}
 - Stage aging: {aging}
 - Data quality: {quality}
-- Expansion/reactivation signals: {(expansion.get('signals') or [])[:8]}
+- Expansion/reactivation signals: {expansion_signals}
 - Revenue forecast: {forecast}
 
 Fuzzy matches from connected app records:
@@ -1232,7 +1255,9 @@ def _fuzzy_matches(question: str, tables: dict[str, list[dict]]) -> list[dict[st
 def _summarize_row(row: dict) -> str:
     # TW-1467: "name" and "notes" deliberately absent — summaries feed LLM
     # context and must stay free of customer PII even if a caller passes
-    # unstripped rows.
+    # unstripped rows. The fallback below honors the same exclusion: it
+    # used to dump the first six row items verbatim, which would have
+    # leaked PII fields for any future table with no preferred key.
     preferred = [
         "service", "description", "source", "status", "amount", "estimated_value",
         "category", "vendor", "payment_status", "sold_at", "expense_date", "created_at",
@@ -1244,7 +1269,11 @@ def _summarize_row(row: dict) -> str:
         if value not in (None, "", []):
             parts.append(f"{key}={value}")
     if not parts:
-        parts = [f"{key}={value}" for key, value in row.items() if value not in (None, "", [])][:6]
+        parts = [
+            f"{key}={value}"
+            for key, value in row.items()
+            if key not in _BOT_CONTEXT_PII_FIELDS and value not in (None, "", [])
+        ][:6]
     return "; ".join(parts)[:500]
 
 
