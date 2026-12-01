@@ -1,12 +1,17 @@
 -- =============================================================
--- Twistor Social — migration_social_v5.sql (TW-1515)
+-- Twistor Social — migration_social_v6.sql (TW-1515)
 --
--- FILE ONLY. Do not apply without the founder's explicit word,
--- and only after migration_social_v4 has been applied and
--- verified: this table references the rsn_notifications outbox
--- v4 creates. Until this migration lands, the Notify delivery
--- worker's outcome records have nowhere to live and the worker
--- must not run live.
+-- FILE ONLY. Do not apply without the founder's explicit word.
+-- Deploy order: v4 -> v5 -> v6 -> code. This migration lands
+-- after migration_social_v5 (TW-1498's rsn_rsvps 'released'
+-- CHECK), which itself lands after migration_social_v4; v4
+-- must be applied and verified first regardless, because this
+-- table references the rsn_notifications outbox v4 creates.
+-- (Renumbered v5 -> v6 at Rosa's TW-1515 review: TW-1498's
+-- migration keeps the v5 filename/version.) Until this
+-- migration lands, the Notify delivery worker's outcome
+-- records have nowhere to live and the worker must not run
+-- live.
 --
 -- What this adds, and why:
 -- rsn_notification_deliveries: the delivery layer's per-notice,
@@ -20,7 +25,7 @@
 -- (terminal: member_banned / contact_removed). No raw channel
 -- is stored here either — only the same channel hash the
 -- outbox already carries. RLS deny-all, service role only,
--- same posture as v1 / v2 / v3 / v4.
+-- same posture as v1 / v2 / v3 / v4 / v5.
 -- =============================================================
 
 CREATE TABLE IF NOT EXISTS rsn_notification_deliveries (

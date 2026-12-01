@@ -35,7 +35,7 @@ worker is the delivery layer that drains the outbox:
 
 - Outcomes: every state the worker reaches is recorded per
   notice + contact in rsn_notification_deliveries
-  (migration_social_v5): sent / undelivered (with reason) /
+  (migration_social_v6): sent / undelivered (with reason) /
   provider_failed / skipped (terminal). A repeat run over an
   unchanged undelivered gap does not pile up duplicate outcome
   rows; send attempts and terminal outcomes are always recorded.
@@ -166,7 +166,7 @@ def configured_senders() -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Outcome records (rsn_notification_deliveries, migration_social_v5)
+# Outcome records (rsn_notification_deliveries, migration_social_v6)
 # ---------------------------------------------------------------------------
 
 

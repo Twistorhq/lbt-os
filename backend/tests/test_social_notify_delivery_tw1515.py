@@ -18,7 +18,7 @@ on the member's list. This worker is where that happens:
 - a send that happened is recorded through
   service.mark_notification_sent, still the ONLY writer of 'sent';
 - per-contact outcomes land in rsn_notification_deliveries
-  (migration_social_v5);
+  (migration_social_v6);
 - sanctions: a member banned since the alert fired is terminal —
   the platform does not deliver for a removed account (notice
   marked 'failed', outcome 'skipped'/member_banned). A suspension
@@ -415,15 +415,15 @@ class TestSanctions:
 
 
 # ---------------------------------------------------------------------------
-# The v5 migration contract
+# The v6 migration contract
 # ---------------------------------------------------------------------------
 
 
 class TestDeliveryMigrationContract:
     @pytest.fixture(scope="class")
     def sql(self) -> str:
-        path = REPO_ROOT / "supabase" / "migration_social_v5.sql"
-        assert path.exists(), "supabase/migration_social_v5.sql missing"
+        path = REPO_ROOT / "supabase" / "migration_social_v6.sql"
+        assert path.exists(), "supabase/migration_social_v6.sql missing"
         return path.read_text()
 
     def test_deliveries_table_created_idempotently(self, sql):

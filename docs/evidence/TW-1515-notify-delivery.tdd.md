@@ -60,10 +60,11 @@ same worker live without a code change.
      Repeated runs over an unchanged undelivered gap do not
      duplicate the outcome row; send attempts and terminal
      outcomes are always recorded.
-- `supabase/migration_social_v5.sql` — FILE ONLY, not applied.
+- `supabase/migration_social_v6.sql` — FILE ONLY, not applied.
   rsn_notification_deliveries, CREATE IF NOT EXISTS, RLS
-  deny-all, same posture as v4. Must land after v4; both applies
-  remain founder-gated.
+  deny-all, same posture as v4. Renumbered from v5 at Rosa's
+  review (TW-1498's migration keeps v5): deploy order is
+  v4 -> v5 -> v6 -> code; all applies remain founder-gated.
 - `backend/app/services/scheduler.py` — `_job_social_notify_
   delivery` registered every minute as 'social_notify_delivery'
   (the TW-1497/X2 lesson: a worker that is not scheduled does
@@ -101,7 +102,7 @@ RED), all passing after:
   no_sender_configured;
 - banned member terminal + never sent + not reprocessed;
   suspended member still delivered; removed contact terminal;
-- v5 migration contract (idempotent create, RLS deny-all);
+- v6 migration contract (idempotent create, RLS deny-all);
 - scheduler registration, 1-minute interval, job body invokes
   run_delivery with the app db, job swallows worker errors.
 
@@ -119,9 +120,9 @@ It touches no surface this branch changes. Zero new
 deterministic failures.
 
 ## Standing limits
-- migration_social_v5.sql is a file, not an apply. v4 and v5
-  applies are founder-gated; the worker cannot run live until
-  both land.
+- migration_social_v6.sql is a file, not an apply. The v4, v5
+  (TW-1498), and v6 applies are founder-gated, in that deploy
+  order; the worker cannot run live until v4 and v6 land.
 - No channel directory is provisioned and no Social sender
   credentials are configured: until ops provisions them, every
   welfare notice honestly remains 'queued' with the reason on
