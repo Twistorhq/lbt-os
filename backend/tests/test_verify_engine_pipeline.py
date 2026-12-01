@@ -128,10 +128,28 @@ def _open_landmarks(nose_x: float = 0.5, eyes_open: bool = True):
     return lms
 
 
+# Burst frame markers (TW-1505): the liveness burst is a set of
+# frame IMAGES, and landmarks are derived from them server-side.
+# The marker bytes stand in for the pixels the real MediaPipe
+# stage would read; the fake landmark port derives its landmarks
+# from the staged bytes, never from anything the caller asserts.
+BURST_FRONT = b"vfy-burst-frame:front"
+BURST_LEFT = b"vfy-burst-frame:left"
+BURST_RIGHT = b"vfy-burst-frame:right"
+BURST_CLOSED = b"vfy-burst-frame:closed"
+
+
 class FakeLandmarks:
-    def landmarks(self, image_ref: str):
-        # Frames are synthetic landmark sets in the pipeline tests:
-        # the ref encodes which synthetic frame to return.
+    def landmarks(self, image_path: str):
+        from pathlib import Path
+
+        data = Path(image_path).read_bytes()
+        if data == BURST_LEFT:
+            return _open_landmarks(nose_x=0.36)
+        if data == BURST_RIGHT:
+            return _open_landmarks(nose_x=0.64)
+        if data == BURST_CLOSED:
+            return _open_landmarks(eyes_open=False)
         return _open_landmarks()
 
 
@@ -174,12 +192,21 @@ def _pipeline(
 
 
 def _frames_for(challenges: list[str]):
-    """Synthetic landmark frames satisfying any issued challenge set."""
-    frames = [_open_landmarks()]
-    frames.append(_open_landmarks(nose_x=0.36))  # turn one way
-    frames.append(_open_landmarks(nose_x=0.64))  # turn the other way
-    frames.append(_open_landmarks(eyes_open=False))  # blink
-    frames.append(_open_landmarks())
+    """The burst frame images answering the issued challenges in
+    order (TW-1505): two frames per challenge, the pose reached
+    inside that challenge's own window of the burst."""
+    frames: list[bytes] = []
+    for challenge in challenges:
+        if challenge == "turn_left":
+            frames += [BURST_FRONT, BURST_LEFT]
+        elif challenge == "turn_right":
+            frames += [BURST_FRONT, BURST_RIGHT]
+        elif challenge == "blink":
+            frames += [BURST_FRONT, BURST_CLOSED]
+        elif challenge == "follow_target":
+            frames += [BURST_LEFT, BURST_RIGHT]
+        else:
+            frames.append(BURST_FRONT)
     return frames
 
 
@@ -674,5 +701,50 @@ class TestUnreadableFieldsRouteToReview:
     def test_unreadable_name_reviews_instead_of_passing(self):
         pipe = _pipeline(ports=_ports(ocr=NoNameOcr()))
         verdict = self._run_license(pipe)
+        assert verdict.status == "review"
+        assert pipe.store.verification_states == {}
+
+
+# -------------------------------------------- server-side landmarks (TW-1505)
+
+
+class TestServerSideLandmarks:
+    """TW-1505 (finding V2): active liveness was scored on landmark
+    coordinates the client supplied, so synthetic numbers passed
+    turn_left, turn_right and follow_target with no image at all.
+    The pipeline now takes a burst of frame images, derives the
+    landmarks server-side, and answers the challenges in issued
+    order against that burst."""
+
+    def _session_at_selfie(self, pipe: VerificationPipeline):
+        grant_consent(pipe.store, "u-ama", "passport")
+        session = pipe.start_session("u-ama", "passport")
+        pipe.submit_document(session.id, "u-ama", AMA_DOC)
+        challenges = pipe.begin_liveness(session.id, "u-ama")
+        return session, challenges
+
+    def test_still_burst_cannot_satisfy_the_challenges(self):
+        # A burst of identical still frames (a photo held to the
+        # camera, or numbers without motion) answers no challenge:
+        # the derived landmarks never move.
+        pipe = _pipeline()
+        session, _challenges = self._session_at_selfie(pipe)
+        verdict = pipe.submit_selfie(
+            session.id, "u-ama", AMA_SELFIE, [BURST_FRONT] * 6
+        )
+        assert verdict.status == "review"
+        assert pipe.store.verification_states == {}
+
+    def test_each_challenge_needs_its_own_window_answered(self):
+        # Only the last issued challenge is answered, inside its
+        # own window of the burst; the earlier windows hold stills,
+        # so those challenges fail. The exact order semantics (a
+        # later window's frames cannot satisfy an earlier
+        # challenge) are pinned at the unit level in
+        # test_verify_engine_core.TestLiveness.
+        pipe = _pipeline()
+        session, challenges = self._session_at_selfie(pipe)
+        burst = [BURST_FRONT] * 4 + _frames_for([challenges[-1]])
+        verdict = pipe.submit_selfie(session.id, "u-ama", AMA_SELFIE, burst)
         assert verdict.status == "review"
         assert pipe.store.verification_states == {}

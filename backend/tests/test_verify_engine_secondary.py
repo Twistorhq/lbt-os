@@ -248,8 +248,26 @@ def _open_landmarks(nose_x: float = 0.5, eyes_open: bool = True):
     return lms
 
 
+# Burst frame markers (TW-1505): landmarks are derived from the
+# staged frame images server-side; the marker bytes stand in for
+# the pixels the real MediaPipe stage would read.
+BURST_FRONT = b"vfy-burst-frame:front"
+BURST_LEFT = b"vfy-burst-frame:left"
+BURST_RIGHT = b"vfy-burst-frame:right"
+BURST_CLOSED = b"vfy-burst-frame:closed"
+
+
 class FakeLandmarks:
-    def landmarks(self, image_ref: str):
+    def landmarks(self, image_path: str):
+        from pathlib import Path
+
+        data = Path(image_path).read_bytes()
+        if data == BURST_LEFT:
+            return _open_landmarks(nose_x=0.36)
+        if data == BURST_RIGHT:
+            return _open_landmarks(nose_x=0.64)
+        if data == BURST_CLOSED:
+            return _open_landmarks(eyes_open=False)
         return _open_landmarks()
 
 
@@ -271,11 +289,21 @@ def _ports() -> PipelinePorts:
 
 
 def _frames_for(challenges: list[str]):
-    frames = [_open_landmarks()]
-    frames.append(_open_landmarks(nose_x=0.36))
-    frames.append(_open_landmarks(nose_x=0.64))
-    frames.append(_open_landmarks(eyes_open=False))
-    frames.append(_open_landmarks())
+    """The burst frame images answering the issued challenges in
+    order (TW-1505): two frames per challenge, the pose reached
+    inside that challenge's own window of the burst."""
+    frames: list[bytes] = []
+    for challenge in challenges:
+        if challenge == "turn_left":
+            frames += [BURST_FRONT, BURST_LEFT]
+        elif challenge == "turn_right":
+            frames += [BURST_FRONT, BURST_RIGHT]
+        elif challenge == "blink":
+            frames += [BURST_FRONT, BURST_CLOSED]
+        elif challenge == "follow_target":
+            frames += [BURST_LEFT, BURST_RIGHT]
+        else:
+            frames.append(BURST_FRONT)
     return frames
 
 
