@@ -6,8 +6,9 @@ TW-673 added the check-in loop routes (arrival, host confirm,
 encounter confirms, welfare, completion, reviews, review summary).
 TW-940 implemented reports and the Safety Desk Minimum (triage,
 sanctions, bans, appeals, evidence, disclosures) under /safety.
-Profiles still delegate to a service stub that answers an honest
-501 until its phase lands. A stub must never pretend to work.
+Profiles are implemented in the service layer (TW-1501): the
+member's own rsn_profiles row, read and upserted under the verified
+token subject.
 TW-941 adds the feed routes (posts, comments, reactions), the
 standing/rewards read, and report intake: a filed report lands in
 rsn_reports, the safety queue the TW-940 Safety Desk triages.

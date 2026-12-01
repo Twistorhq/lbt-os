@@ -1254,6 +1254,9 @@ class TestReveal:
         self, db, host, group, venue_event
     ):
         member = self._going_member(db, group, venue_event)
+        # TW-1501: a successful reveal needs the viewer's profile
+        # (the watermark display name); profile-less viewers refuse.
+        db.seed("rsn_profiles", {"user_id": member, "display_name": "Pat Member"})
         out = service.reveal_event_location(
             db, member, venue_event["id"], now=NOW + timedelta(hours=1)
         )
@@ -1350,6 +1353,7 @@ class TestHomeReveal:
     def test_close_friend_reveals_inside_3h_window(self, db, host, group, home_event):
         friend = add_member(db)
         db.seed("rsn_close_friends", {"owner_id": host, "friend_id": friend})
+        db.seed("rsn_profiles", {"user_id": friend, "display_name": "Fran Friend"})
         join(db, group, friend)
         rsvp(db, friend, home_event)
         out = service.reveal_event_location(
@@ -1371,6 +1375,7 @@ class TestHomeReveal:
         member = add_member(db)
         join(db, group, member)
         pending = rsvp(db, member, home_event)
+        db.seed("rsn_profiles", {"user_id": member, "display_name": "Pat Member"})
         service.decide_rsvp(
             db,
             host,
@@ -1550,6 +1555,8 @@ class TestRouterCoreLoop:
         member = add_member(db)
         join(db, group, member)
         rsvp(db, member, event)
+        # TW-1501: the reveal watermark needs the viewer's profile.
+        db.seed("rsn_profiles", {"user_id": member, "display_name": "Pat Member"})
         client = _http_client(db, member)
         resp = client.post(f"/api/v1/social/events/{event['id']}/reveal")
         assert resp.status_code == 200
