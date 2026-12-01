@@ -20,7 +20,9 @@ class Settings(BaseSettings):
     llm_provider: str = "ollama"          # "openai" | "ollama"
     openai_api_key: str = "not-needed"   # only required when llm_provider=openai
     openai_model: str = "gpt-4o-mini"    # used when llm_provider=openai, plan=pro
-    openai_premium_model: str = "gpt-4o" # used for premium/enterprise plan
+    openai_premium_model: str = (
+        "gpt-4o"  # used when llm_provider=openai, plan=premium (TW-1467)
+    )
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2"       # any model you have pulled
 
