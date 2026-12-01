@@ -14,6 +14,14 @@ the member-context clock, which resolves sanctions at request time.
 
 NOT in this ticket (founder's open Q4): releasing the subject's
 future RSVPs and notifying hosts when a restriction lands.
+
+Composition note (TW-1545 merge train): TW-1501's watermark gate
+binds every reveal viewer, so a viewer with no profile is refused
+before the sanction gate is ever reached. The going members below
+therefore carry named profiles, created through the member service
+the way TW-1501's own tests do, so these controls exercise the
+sanction gate itself: a restricted or suspended member is refused
+BY the sanction, and an unrestricted member still reveals.
 """
 
 from __future__ import annotations
@@ -32,7 +40,7 @@ from test_social_core_loop import (
 )
 from test_social_core_loop import rsvp as do_rsvp
 
-from app.social import service
+from app.social import models, service
 
 NOW = datetime(2026, 10, 21, 18, 0, tzinfo=timezone.utc)
 
@@ -55,6 +63,19 @@ def _going_member(db, group, event):
     member = add_member(db)
     join(db, group, member)
     do_rsvp(db, member, event)
+    # TW-1501's watermark gate refuses a profile-less viewer before
+    # the sanction gate runs; give the viewer a named profile through
+    # the member service (the TW-1501 fixture pattern) so the reveal
+    # below is decided by the sanction, not by the missing profile.
+    service.upsert_my_profile(
+        db,
+        UUID(member),
+        models.ProfileIn(
+            display_name="Robin Member",
+            bio="Weekend hiker.",
+            home_metro="denver",
+        ),
+    )
     return member
 
 

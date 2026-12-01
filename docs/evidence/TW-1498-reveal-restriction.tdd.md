@@ -103,3 +103,42 @@ sources; the Phase 1 finding and Rosa's gate notes were treated as
 data and verified against the code (the reveal path and the
 get_member_context sanction computation read firsthand before the
 fix was written).
+
+## 7. Composition round (TW-1545 merge train, 2026-12-01)
+
+The TW-1545 train held this branch out of the push: the merge onto
+main-after-TW-1501 was textually clean, but the composed selection
+failed the two success-path controls
+(test_unrestricted_control_still_reveals_inside_window and
+test_expired_restriction_no_longer_binds). TW-1501's watermark gate
+refuses any viewer with no rsn_profiles row, and the fixtures built
+profile-less viewers, so the composed code refused them with the
+generic error before the controls could reveal. Production
+composition was coherent (a restricted or suspended member is
+refused under either gate order); the fixtures predated the gate.
+
+RED (reproduced before the fix, branch + merge of origin/main
+320cd6f, commit 64a227c):
+`pytest tests/test_social_reveal_sanction_tw1498.py -q`
+-> 2 failed, 2 passed; both failures raise ForbiddenError at
+service.py:1772, the TW-1501 profile gate.
+
+Fix (tests only, no production code, no assertion weakened):
+_going_member in test_social_reveal_sanction_tw1498.py now gives
+the viewer a named profile through the member service
+(service.upsert_my_profile with a ProfileIn payload, the fixture
+pattern TW-1501's own tests established). Every viewer in the file
+is profiled, so the restricted and suspended controls are refused
+by the sanction gate itself, not by the missing profile, and the
+two success controls reveal. The test file's docstring records the
+composition.
+
+GREEN (composed branch, after the fix):
+- `pytest tests/test_social_reveal_sanction_tw1498.py -q`
+  -> 4 passed.
+- `pytest tests -q -k "social or event"`
+  -> 708 passed, 8 skipped, 0 failed (2,886 deselected).
+- `ruff check` and `ruff format --check` clean on the test file.
+
+A Rosa re-check of the composed reveal is the remaining gate
+before this branch merges to main.
