@@ -446,6 +446,67 @@ def _member_count_band(count: int) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Blocks (TW-1500, Phase 1 finding X5): the writer for rsn_blocks.
+# Six read paths already enforce blocks through _blocked_between
+# (group visibility, join, event view, series view, profile-adjacent
+# reads, feed); until this slice nothing could create one, so the
+# enforcement was dead code. Blocking is mutual invisibility
+# (Section 4): _blocked_between checks both directions, so one row
+# hides each member from the other everywhere it is enforced.
+# Attendee-versus-attendee effects (what a block between two guests
+# of the same event does to RSVPs, check-in confirms, and reveals)
+# are the founder's open Q3 and are NOT built here.
+# ---------------------------------------------------------------------------
+
+
+def _block_out(row: dict) -> dict:
+    return {
+        "id": row["id"],
+        "blocker_id": row["blocker_id"],
+        "blocked_id": row["blocked_id"],
+        "created_at": _iso(row.get("created_at")),
+    }
+
+
+def block_member(db, user_id: UUID, payload: models.BlockCreate, *, now=None) -> dict:
+    ctx = get_member_context(db, user_id)
+    _require_voice(ctx)
+    target = str(payload.user_id)
+    if target == ctx.user_id:
+        raise ConflictError("a member cannot block themselves")
+    existing = _fetch_one(db, "rsn_blocks", blocker_id=ctx.user_id, blocked_id=target)
+    if existing is not None:
+        # Idempotent: a second block of the same member returns the
+        # row that already enforces it (the table is UNIQUE on the
+        # pair, so a blind insert would fail against the real DB).
+        return _block_out(existing)
+    row = _insert(
+        db,
+        "rsn_blocks",
+        {
+            "id": str(uuid4()),
+            "blocker_id": ctx.user_id,
+            "blocked_id": target,
+            "created_at": _resolve_now(now),
+        },
+    )
+    return _block_out(row)
+
+
+def unblock_member(db, user_id: UUID, blocked_id: UUID) -> dict:
+    ctx = get_member_context(db, user_id)
+    _require_voice(ctx)
+    row = _fetch_one(
+        db, "rsn_blocks", blocker_id=ctx.user_id, blocked_id=str(blocked_id)
+    )
+    if row is not None:
+        _delete_by_id(db, "rsn_blocks", row["id"])
+    # Idempotent: unblocking a member who is not blocked is a no-op
+    # success, so a client retry never errors.
+    return {"blocked_id": str(blocked_id), "blocked": False}
+
+
+# ---------------------------------------------------------------------------
 # Profiles (later Phase 4 slice; outside TW-660 scope, still honest)
 # ---------------------------------------------------------------------------
 

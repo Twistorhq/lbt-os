@@ -116,6 +116,13 @@ class ProfileOut(ProfileIn):
     updated_at: datetime
 
 
+class BlockCreate(_Strict):
+    """Block one member (TW-1500). The blocker is always the token
+    subject; the payload names only who is being blocked."""
+
+    user_id: UUID
+
+
 class GroupCreate(_Strict):
     name: str = Field(min_length=1, max_length=120)
     slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{2,63}$")
