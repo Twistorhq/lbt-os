@@ -7,6 +7,7 @@ Unit-level with fakes: no live database, no network.
 from __future__ import annotations
 
 import io
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import HTTPException
@@ -350,10 +351,14 @@ def test_gate_lookup_failure_closes_gate():
 
 # ------------------------------------------------- dynamic derivative pricing
 def _spend_db(spend_cents):
+    # The volume curve reads a trailing-30-day spend window counted from
+    # now, so the seeded event must be recent relative to the run or it
+    # ages out of the window and every tier reads as zero spend (TW-1469).
+    occurred_at = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
     return FakeDB({
         "toll_events": [
             {"org_id": "org-1", "amount_cents": spend_cents,
-             "occurred_at": "2026-10-18T00:00:00+00:00"},
+             "occurred_at": occurred_at},
         ],
     })
 

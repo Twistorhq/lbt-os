@@ -327,7 +327,7 @@ class TickAutoResumeTests(unittest.TestCase):
 
 class MaybeAutoResumeTests(unittest.TestCase):
     def test_no_rollover_stays_paused(self):
-        from datetime import date
+        from datetime import datetime, timezone
 
         db = _DB()
         wf_row = {
@@ -345,7 +345,9 @@ class MaybeAutoResumeTests(unittest.TestCase):
                 "id": "c-2",
                 "org_id": "org-1",
                 "workflow_id": "wf-n",
-                "day": date.today().isoformat(),
+                # the service keys budget counters by UTC day; a local
+                # date makes this fixture miss the counter off UTC (TW-1469)
+                "day": datetime.now(timezone.utc).date().isoformat(),
                 "runs": budget.max_runs_per_day,
                 "steps": 0,
                 "cost_cents": 0,
