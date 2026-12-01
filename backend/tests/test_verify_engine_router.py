@@ -347,7 +347,7 @@ class TestRealDependencyAcrossRequests:
             f"/api/v1/verify/sessions/{session_id}/selfie",
             json={
                 "image_b64": _b64(AMA_SELFIE),
-                "frames": _frames_for(challenges),
+                "frame_images_b64": [_b64(f) for f in _frames_for(challenges)],
             },
         )
         assert selfie.status_code == 200
