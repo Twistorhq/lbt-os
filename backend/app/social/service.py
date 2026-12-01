@@ -3957,6 +3957,57 @@ def resolve_report(
     return _report_out(updated or {**report, "status": payload.outcome})
 
 
+def get_welfare_case(db, actor_id: UUID, report_id: UUID, *, now=None) -> dict:
+    """The Safety Desk working view of one welfare case (TW-1499,
+    founder ruling Dec 1 2026): the case plus the subject's
+    trusted contacts, the two things a desk worker needs to work
+    it. Until now the contacts were reachable only by the member
+    themselves, so the desk could see a welfare case in the queue
+    but had no lawful path to who to reach for the member.
+
+    Authorization is the desk gate and nothing else: an active
+    rsn_safety_staff row (staff or safety_lead), not banned, not
+    suspended. Voice standing is NOT required: the desk is staff
+    machinery, not a member surface, and a staffer whose own
+    verification lapsed keeps the access their role grants
+    (_require_desk already encodes this; ambassadors are refused,
+    as welfare cases are staff-queue only by design).
+
+    Scope is the case, exactly: the report must be a welfare case
+    (the TW-1496 marker), it must sit in the desk queue or be
+    assigned to the caller, and the subject never works their own
+    case (the TW-940 fix-round-1 rule). Contacts returned are the
+    case subject's only, in the member-facing projection: name and
+    relationship, never the channel or its hash. Every successful
+    open writes an rsn_audit_log row; a refused open writes none.
+    """
+    ctx, role, role_row = _require_desk(db, actor_id)
+    report = _report_or_404(db, report_id)
+    if not str(report.get("description") or "").startswith(_WELFARE_CASE_MARKER):
+        raise ForbiddenError("not a welfare case")
+    if report.get("subject_user_id") and report["subject_user_id"] == ctx.user_id:
+        raise ForbiddenError("the subject cannot work their own case")
+    assigned = report.get("assigned_to")
+    if assigned is not None and assigned != ctx.user_id:
+        raise ForbiddenError("case is assigned to another reviewer")
+    now = _resolve_now(now)
+    contacts: list[dict] = []
+    subject_id = report.get("subject_user_id")
+    if subject_id:
+        rows = _fetch(db, "rsn_trusted_contacts", user_id=subject_id)
+        rows.sort(key=lambda r: str(r.get("created_at") or ""))
+        contacts = [_trusted_contact_out(r) for r in rows]
+    _audit(
+        db,
+        ctx.user_id,
+        "welfare_case.opened",
+        f"report:{report['id']}",
+        f"role={role}",
+        now=now,
+    )
+    return {"case": _report_out(report), "trusted_contacts": contacts}
+
+
 _SANCTION_LEVELS = {
     "strike": "strike",
     "suspend": "suspension",
