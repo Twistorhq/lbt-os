@@ -20,6 +20,7 @@ from apscheduler.triggers.cron import CronTrigger
 from ..auth import get_clerk_user_email, get_clerk_user_phone
 from ..config import settings
 from ..database import get_db
+from .call_service import _mask_number
 from .email import send_sync_complete, send_weekly_brief
 from .integrations import SUPPORTED_PROVIDERS, sync_all_connections_for_org
 from .metrics import get_dashboard_metrics
@@ -31,16 +32,19 @@ log = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 def _send_sms(*, to: str, body: str) -> None:
+    # TW-1470 (standard 5 / TW-552 PII doctrine): the destination number
+    # is never logged raw. _mask_number is the same helper the
+    # missed-call layer logs with (call_service.py).
     if not all([settings.twilio_account_sid, settings.twilio_auth_token, settings.twilio_from_number]):
-        log.debug("SMS skipped (Twilio not configured): %s", to)
+        log.debug("SMS skipped (Twilio not configured): %s", _mask_number(to))
         return
     try:
         from twilio.rest import Client
         client = Client(settings.twilio_account_sid, settings.twilio_auth_token)
         client.messages.create(to=to, from_=settings.twilio_from_number, body=body)
-        log.info("SMS sent to %s", to)
+        log.info("SMS sent to %s", _mask_number(to))
     except Exception as exc:
-        log.warning("SMS failed (%s): %s", to, exc)
+        log.warning("SMS failed (%s): %s", _mask_number(to), exc)
 
 
 def _weekly_brief_sms(
