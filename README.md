@@ -176,8 +176,8 @@ Backend (pytest, run from `backend/`):
 python -m pytest
 ```
 
-Verified Dec 1, 2026 on main: 3,649 tests collected; 3,570 passed, 78 skipped,
-1 failed (`tests/test_durable_turns.py::test_crash_mid_turn_resumes_from_last_completed_step`).
+Verified Dec 1, 2026 on main: 3,677 tests collected; 3,599 passed, 78 skipped,
+0 failed.
 
 Frontend (Vitest, run from `frontend/`): `npm test`.
 
