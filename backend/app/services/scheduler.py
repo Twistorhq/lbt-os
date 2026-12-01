@@ -6,6 +6,9 @@ Jobs:
   - Monday 06:00 UTC  → weekly operating brief (email + SMS) for all Pro/Premium orgs
   - 1st Monday 07:00 UTC (monthly) → AI audit for all Pro/Premium orgs
   - Hourly at :15 UTC → verify-engine retention execution (TW-1507)
+  - Every minute → Twistor Social session tick (midpoint welfare
+    prompts; prompt creation only — Notify delivery is a separate
+    wiring step, TW-1497)
 
 All jobs are fire-and-forget: errors are logged, never raised.
 Scheduler is started on FastAPI startup and shut down cleanly on shutdown.
@@ -17,6 +20,7 @@ from typing import Any
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 
 from ..auth import get_clerk_user_email, get_clerk_user_phone
 from ..config import settings
@@ -257,6 +261,27 @@ def _job_verify_retention() -> None:
     log.info("[scheduler] verify retention done: %s", summary)
 
 
+def _job_social_tick() -> None:
+    """Every minute — Twistor Social session tick (TW-1497).
+
+    Drives the session clock (social/sessions.run_tick): at a live
+    event's midpoint, every checked-in attendee without a welfare
+    prompt gets one recorded. The tick CREATES prompt records; the
+    Notify delivery of those prompts is a separate wiring step and
+    is deliberately not folded in here. Fire-and-forget like every
+    job in this module: errors are logged, never raised.
+    """
+    try:
+        from ..social import sessions
+
+        result = sessions.run_tick(get_db())
+        created = result.get("welfare_prompts_created", 0)
+        if created:
+            log.info("[scheduler] Social tick created %d welfare prompts", created)
+    except Exception as exc:
+        log.error("[scheduler] Social tick failed: %s", exc)
+
+
 # ---------------------------------------------------------------------------
 # Scheduler lifecycle
 # ---------------------------------------------------------------------------
@@ -307,9 +332,19 @@ def start_scheduler() -> None:
         misfire_grace_time=3600,
     )
 
+    # Every minute — Twistor Social session tick (TW-1497)
+    _scheduler.add_job(
+        _job_social_tick,
+        IntervalTrigger(minutes=1),
+        id="social_tick",
+        replace_existing=True,
+        misfire_grace_time=60,
+    )
+
     _scheduler.start()
     log.info(
-        "[scheduler] Started — 4 jobs registered (sync/brief/audit/verify-retention)"
+        "[scheduler] Started — 5 jobs registered "
+        "(sync/brief/audit/verify-retention/social-tick)"
     )
 
 
