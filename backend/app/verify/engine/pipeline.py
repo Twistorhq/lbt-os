@@ -58,7 +58,7 @@ from .face import (
     find_duplicates,
 )
 from .hashing import FieldHasher
-from .liveness import evaluate_challenges, generate_challenges
+from .liveness import evaluate_challenges_in_order, generate_challenges
 from .normalize import age_band_for, next_band_date_for
 from .ports import PipelinePorts
 from .secondary import (
@@ -74,6 +74,11 @@ from .verdict import Verdict, VerdictInputs, decide
 # Where the template key lives: a secrets-store reference, never a
 # value, recorded on each biometric row per the schema.
 TEMPLATE_KEY_REF = "env:VFY_TEMPLATE_KEY_B64"
+
+# Burst bound (TW-1505): a guided capture needs a few frames per
+# challenge. Frames past the cap are ignored, never staged, so a
+# caller cannot make the service stage an unbounded burst.
+_MAX_BURST_FRAMES = 64
 
 
 @dataclass(frozen=True)
@@ -342,7 +347,7 @@ class VerificationPipeline:
         session_id: str,
         user_id: str,
         image_bytes: bytes,
-        frames: list,
+        frame_images: list[bytes],
     ) -> VerdictView:
         session = self._session(session_id, user_id)
         if session["status"] != "document_received":
@@ -362,7 +367,9 @@ class VerificationPipeline:
         )
 
         ref = self.staging.put(image_bytes)
+        burst_refs: list[str] = []
         try:
+            landmark_frames = self._derive_landmark_frames(frame_images, burst_refs)
             return self._run_selfie_stage(
                 session=session,
                 session_id=session_id,
@@ -370,7 +377,7 @@ class VerificationPipeline:
                 document=document,
                 payload=payload,
                 ref=ref,
-                frames=frames,
+                frames=landmark_frames,
                 now=now,
                 today=today,
                 context=context,
@@ -382,6 +389,33 @@ class VerificationPipeline:
             # by its decision or the staging sweep.
             self.staging.wipe(ref)
             raise
+        finally:
+            # Burst frames are captures too. Their landmarks are
+            # derived by the time the stage runs, so the frames
+            # themselves are destroyed here, on every path.
+            for burst_ref in burst_refs:
+                self.staging.wipe(burst_ref)
+
+    def _derive_landmark_frames(
+        self, frame_images: list[bytes], burst_refs: list[str]
+    ) -> list:
+        """Derive the burst's landmarks server-side (TW-1505).
+
+        Each burst frame is staged and read by the landmark port
+        (MediaPipe, server-side); the caller destroys the staged
+        frames as soon as derivation completes. Client-supplied
+        landmark coordinates are not an input anywhere in this
+        engine anymore: coordinates are only ever computed here,
+        from images the session's own capture produced.
+        """
+        frames = []
+        for image in frame_images[:_MAX_BURST_FRAMES]:
+            burst_ref = self.staging.put(image)
+            burst_refs.append(burst_ref)
+            frames.append(
+                self.ports.landmarks.landmarks(self.staging.local_path(burst_ref))
+            )
+        return frames
 
     def _run_selfie_stage(
         self,
@@ -411,7 +445,7 @@ class VerificationPipeline:
         except StageUnavailable:
             passive = None
 
-        challenge_results = evaluate_challenges(challenges, frames)
+        challenge_results = evaluate_challenges_in_order(challenges, frames)
         active_ok = all(challenge_results.values())
 
         portrait = (
@@ -547,6 +581,13 @@ class VerificationPipeline:
                 duplicate_hit=duplicate_hit,
                 banned_anchor=banned,
                 velocity_exceeded=exceeded,
+                # TW-1505 (finding V2): no AI-generated-face
+                # detector is wired into this engine, and no
+                # surface claims one (the only references are this
+                # input and the combiner's signal rule). The score
+                # stays honestly uncomputed; None is no signal to
+                # the combiner. Wiring a real detector is a
+                # separate, ticketed decision.
                 ai_face_score=None,
                 secondary_required=self.config.secondary_identity_required,
                 secondary_status=(

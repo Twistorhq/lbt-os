@@ -8,6 +8,13 @@ nose tip against the eye span, blink from the eye aspect ratio.
 The passive MiniFASNet signal rides alongside as one score among
 many; it is scored at the model boundary, never here, and it can
 route to review but never fail anyone by itself.
+
+Since TW-1505 the verify pipeline scores challenges with
+evaluate_challenges_in_order over landmarks it derived server-side
+from a burst of frame images: each challenge is answered only by
+its own consecutive window of the burst, in issued order. The
+any-order evaluate_challenges remains for the door service, which
+predates the burst boundary and is tracked separately.
 """
 
 from __future__ import annotations
@@ -103,3 +110,37 @@ def evaluate_challenges(
 ) -> dict[str, bool]:
     """Per-challenge results, so the signal trail names what failed."""
     return {name: evaluate_challenge(name, frames) for name in challenges}
+
+
+# The geometry reads indices up to 387; a frame with fewer points
+# cannot answer anything (server-side extraction returns an empty
+# list for a burst frame with no face in it).
+_MIN_LANDMARKS = 388
+
+
+def evaluate_challenges_in_order(
+    challenges: list[str], frames: list[Landmarks]
+) -> dict[str, bool]:
+    """Score the issued challenges against the burst, in order.
+
+    The burst is partitioned into one consecutive window per
+    challenge, in issued order, and challenge i is evaluated only
+    against window i: a frame can answer only the challenge whose
+    window it falls in, so motion performed for a later challenge
+    cannot satisfy an earlier one, and a single expressive frame
+    cannot satisfy the set. Windows are as even as the frame count
+    allows; when the burst holds fewer frames than challenges, the
+    trailing windows are empty and those challenges fail. Frames
+    too short to carry the geometry (no face found server-side)
+    are dropped from their window: they satisfy nothing and never
+    crash the evaluation. Fails closed throughout.
+    """
+    results: dict[str, bool] = {}
+    total = len(frames)
+    count = len(challenges)
+    for index, name in enumerate(challenges):
+        start = index * total // count
+        end = (index + 1) * total // count
+        window = [f for f in frames[start:end] if len(f) >= _MIN_LANDMARKS]
+        results[name] = evaluate_challenge(name, window)
+    return results
