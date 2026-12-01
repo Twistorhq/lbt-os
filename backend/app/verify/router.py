@@ -77,7 +77,7 @@ def get_pipeline(db: Client = Depends(get_db)):
     """
     import os
 
-    from .engine.adapters import real_ports, secondary_port
+    from .engine.adapters import missing_model_paths, real_ports, secondary_port
     from .engine.config import EngineConfig
     from .engine.crypto import AesGcmEncryptor
     from .engine.hashing import FieldHasher
@@ -97,6 +97,21 @@ def get_pipeline(db: Client = Depends(get_db)):
                 "production capture is disabled (TW-654 D3): the "
                 "capture flag stays off until counsel's written "
                 "review is filed"
+            ),
+        )
+    missing_models = missing_model_paths()
+    if missing_models:
+        # TW-1505 (finding V2): capture enabled without its models
+        # is a deployment that cannot prove liveness. Refuse to
+        # build the pipeline at all, naming the unset paths, so
+        # the gap is a startup failure and never a None score the
+        # verdict could mistake for clean.
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "verification models are not configured: "
+                + ", ".join(missing_models)
+                + " must be set before capture can run (TW-1505)"
             ),
         )
     template_key = base64.b64decode(os.environ["VFY_TEMPLATE_KEY_B64"])
@@ -215,10 +230,13 @@ class DocumentSubmit(BaseModel):
 
 class SelfieSubmit(BaseModel):
     image_b64: str
-    # Landmark frames from the guided capture (MediaPipe Face Mesh
-    # runs in the capture client per spec S5.2.4); each frame is a
-    # list of [x, y, z] landmark triples.
-    frames: list = []
+    # The guided capture's frame burst: short frame images from
+    # the same capture as the selfie, base64 each. Landmarks are
+    # derived from these frames server-side (TW-1505); the client
+    # no longer supplies landmark coordinates, which were never
+    # evidence of anything. This supersedes the client-side
+    # MediaPipe shape spec S5.2.4 originally described.
+    frame_images_b64: list[str] = []
 
 
 class AnchorLookup(BaseModel):
@@ -323,10 +341,10 @@ def submit_selfie(
 
     from .engine.errors import SessionStateError, UnknownSession
 
-    frames = [[tuple(point) for point in frame] for frame in body.frames]
+    frame_images = [_decode_image(frame) for frame in body.frame_images_b64]
     try:
         view = pipeline.submit_selfie(
-            session_id, claims["sub"], _decode_image(body.image_b64), frames
+            session_id, claims["sub"], _decode_image(body.image_b64), frame_images
         )
     except UnknownSession:
         raise HTTPException(status_code=404, detail="unknown session")

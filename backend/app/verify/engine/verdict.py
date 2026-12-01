@@ -8,11 +8,11 @@ ordered, explicit, and testable:
   no face. These are facts, not scores.
 - Review: everything ambiguous. Tamper signals, a failed MRZ check,
   a mid-band face score, a duplicate hit, a velocity trip, a failed
-  active challenge, a weak passive liveness score, a high
-  AI-generated-face score, an unreadable document, an unreadable
-  expiry, an identity whose anchor fields could not be read. A
-  low-confidence automated pass is a failed design, not a passed
-  user.
+  active challenge, a weak or missing passive liveness score, a
+  high AI-generated-face score, an unreadable document, an
+  unreadable expiry, an identity whose anchor fields could not be
+  read. A low-confidence automated pass is a failed design, not a
+  passed user.
 - Pass: nothing above fired. Confidence is high only when the match
   is strong and liveness is clean; a pass near the threshold is a
   medium-confidence pass, recorded as such.
@@ -114,10 +114,15 @@ def decide(inputs: VerdictInputs, config: EngineConfig) -> Verdict:
         review.append("velocity_exceeded")
     if not inputs.liveness_active_ok:
         review.append("liveness_challenge_failed")
-    if (
-        inputs.liveness_passive is not None
-        and inputs.liveness_passive < config.liveness_review_floor
-    ):
+    if inputs.liveness_passive is None:
+        # TW-1505 (finding V2): the passive score is missing,
+        # which in practice means the MiniFASNet model was not
+        # there to compute it. Missing evidence is not clean
+        # evidence: the deployment gate refuses to start capture
+        # without the model, and if a score is ever still absent
+        # at decision time the verdict fails closed to review.
+        review.append("liveness_passive_unavailable")
+    elif inputs.liveness_passive < config.liveness_review_floor:
         review.append("liveness_passive_weak")
     if (
         inputs.ai_face_score is not None
@@ -148,6 +153,11 @@ def decide(inputs: VerdictInputs, config: EngineConfig) -> Verdict:
         inputs.face_similarity is not None
         and inputs.face_similarity >= config.match_threshold + 0.15
     )
-    clean_liveness = inputs.liveness_passive is None or inputs.liveness_passive >= 0.9
+    # A missing passive score can no longer reach this branch
+    # (it reviews above, TW-1505); the None check stays so the
+    # pass rule reads fail-closed on its own terms.
+    clean_liveness = (
+        inputs.liveness_passive is not None and inputs.liveness_passive >= 0.9
+    )
     confidence = "high" if (strong_match and clean_liveness) else "medium"
     return Verdict("pass", confidence, ["all_stages_clean"])

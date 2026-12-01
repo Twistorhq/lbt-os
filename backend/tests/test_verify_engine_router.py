@@ -147,7 +147,7 @@ class TestVerdictFlow:
             f"/api/v1/verify/sessions/{session_id}/selfie",
             json={
                 "image_b64": _b64(AMA_SELFIE),
-                "frames": _frames_for(challenges),
+                "frame_images_b64": [_b64(f) for f in _frames_for(challenges)],
             },
         )
         assert selfie.status_code == 200
@@ -216,7 +216,9 @@ class TestOwnership:
             f"/api/v1/verify/sessions/{session_id}/selfie",
             json={
                 "image_b64": _b64(AMA_SELFIE),
-                "frames": _frames_for(live.json()["challenges"]),
+                "frame_images_b64": [
+                    _b64(f) for f in _frames_for(live.json()["challenges"])
+                ],
             },
         )
         assert selfie.json()["status"] == "passed"
@@ -264,7 +266,9 @@ class TestSessionCreateRefs:
             f"/api/v1/verify/sessions/{session_id}/selfie",
             json={
                 "image_b64": _b64(AMA_SELFIE),
-                "frames": _frames_for(live.json()["challenges"]),
+                "frame_images_b64": [
+                    _b64(f) for f in _frames_for(live.json()["challenges"])
+                ],
             },
         )
         # m2: two of the three velocity dimensions were silently
@@ -290,3 +294,55 @@ class TestPipelineFactory:
         with pytest.raises(HTTPException) as excinfo:
             verify_router.get_pipeline(db=MagicMock())
         assert excinfo.value.status_code == 403
+
+
+class TestModelPathGate:
+    """TW-1505 (finding V2): with capture enabled, the service
+    refuses to build a pipeline while any env-configured model
+    path is unset. A missing passive-liveness model used to mean
+    a None score the verdict counted as clean; the deployment now
+    fails closed at startup instead."""
+
+    def _capture_on_env(self, monkeypatch):
+        monkeypatch.setenv("VFY_PRODUCTION_CAPTURE_ENABLED", "1")
+        monkeypatch.setenv("VFY_TEMPLATE_KEY_B64", _b64(bytes(range(32))))
+        monkeypatch.setenv("VFY_HMAC_KEY", "tw1505-router-test-key")
+
+    def test_missing_model_paths_names_every_unset_path(self):
+        from app.verify.engine.adapters import missing_model_paths
+
+        assert missing_model_paths({}) == [
+            "VFY_YUNET_MODEL_PATH",
+            "VFY_MINIFASNET_MODEL_PATH",
+        ]
+        assert missing_model_paths({"VFY_YUNET_MODEL_PATH": "/m/yunet.onnx"}) == [
+            "VFY_MINIFASNET_MODEL_PATH"
+        ]
+        assert (
+            missing_model_paths(
+                {
+                    "VFY_YUNET_MODEL_PATH": "/m/yunet.onnx",
+                    "VFY_MINIFASNET_MODEL_PATH": "/m/minifasnet.onnx",
+                }
+            )
+            == []
+        )
+
+    def test_capture_on_without_model_paths_refuses_503(self, monkeypatch):
+        from fastapi import HTTPException
+
+        self._capture_on_env(monkeypatch)
+        monkeypatch.delenv("VFY_YUNET_MODEL_PATH", raising=False)
+        monkeypatch.delenv("VFY_MINIFASNET_MODEL_PATH", raising=False)
+        with pytest.raises(HTTPException) as excinfo:
+            verify_router.get_pipeline(db=MagicMock())
+        assert excinfo.value.status_code == 503
+        assert "VFY_YUNET_MODEL_PATH" in excinfo.value.detail
+        assert "VFY_MINIFASNET_MODEL_PATH" in excinfo.value.detail
+
+    def test_capture_on_with_model_paths_builds_the_pipeline(self, monkeypatch):
+        self._capture_on_env(monkeypatch)
+        monkeypatch.setenv("VFY_YUNET_MODEL_PATH", "/m/yunet.onnx")
+        monkeypatch.setenv("VFY_MINIFASNET_MODEL_PATH", "/m/minifasnet.onnx")
+        pipeline = verify_router.get_pipeline(db=MagicMock())
+        assert isinstance(pipeline, VerificationPipeline)

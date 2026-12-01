@@ -36,6 +36,8 @@ from app.verify.engine.face import (
 from app.verify.engine.hashing import FieldHasher
 from app.verify.engine.liveness import (
     evaluate_challenge,
+    evaluate_challenges,
+    evaluate_challenges_in_order,
     eye_aspect_ratio,
     generate_challenges,
     head_yaw,
@@ -392,6 +394,48 @@ class TestLiveness:
         assert evaluate_challenge("turn_left", [right]) is False
         assert evaluate_challenge("follow_target", [left, _open_face(), right])
 
+    def test_challenges_must_be_answered_in_issued_order(self):
+        # TW-1505 (finding V2): the probe the review ran. The
+        # any-order evaluator scores every challenge against every
+        # frame, so a burst answering the challenges in reverse
+        # passes. The in-order evaluator binds each challenge to
+        # its own consecutive window of the burst, in issued
+        # order, and the reversed burst fails both challenges.
+        left = _open_face()
+        _set(left, 1, 0.38, 0.55)
+        right = _open_face()
+        _set(right, 1, 0.62, 0.55)
+        challenges = ["turn_left", "turn_right"]
+        in_order = [_open_face(), left, _open_face(), right]
+        reversed_burst = [_open_face(), right, _open_face(), left]
+        assert evaluate_challenges_in_order(challenges, in_order) == {
+            "turn_left": True,
+            "turn_right": True,
+        }
+        assert evaluate_challenges_in_order(challenges, reversed_burst) == {
+            "turn_left": False,
+            "turn_right": False,
+        }
+        # The old any-order evaluator passes the reversed burst:
+        # that contrast is the finding.
+        assert evaluate_challenges(challenges, reversed_burst) == {
+            "turn_left": True,
+            "turn_right": True,
+        }
+
+    def test_in_order_evaluation_fails_closed_on_missing_frames(self):
+        # TW-1505: server-side extraction returns an empty
+        # landmark list for a burst frame with no face in it. Such
+        # frames satisfy nothing and never crash evaluation, and
+        # an empty burst fails every issued challenge.
+        left = _open_face()
+        _set(left, 1, 0.38, 0.55)
+        assert evaluate_challenges_in_order(["turn_left"], [[], left]) == {
+            "turn_left": True
+        }
+        assert evaluate_challenges_in_order(["turn_left"], [[]]) == {"turn_left": False}
+        assert evaluate_challenges_in_order(["blink"], []) == {"blink": False}
+
 
 # -------------------------------------------------------------- velocity
 
@@ -569,3 +613,12 @@ class TestVerdict:
         v = decide(_clean_inputs(identity_unverifiable=True), EngineConfig())
         assert v.status == "review"
         assert "identity_unverifiable" in v.reasons
+
+    def test_missing_passive_liveness_can_never_pass(self):
+        # TW-1505 (finding V2): when the passive-liveness model is
+        # absent its score is None, and the pass branch counted
+        # None as clean. A missing score is an explicit review
+        # reason now, never a clean pass.
+        v = decide(_clean_inputs(liveness_passive=None), EngineConfig())
+        assert v.status == "review"
+        assert "liveness_passive_unavailable" in v.reasons

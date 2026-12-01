@@ -24,6 +24,26 @@ _YUNET_MODEL_ENV = "VFY_YUNET_MODEL_PATH"
 _MINIFASNET_MODEL_ENV = "VFY_MINIFASNET_MODEL_PATH"
 _MINIFASNET_INPUT = 80  # MiniFASNetV2 input is 80x80.
 
+# The model paths this deployment configures by environment. The
+# remaining stages load library-bundled models and fail closed
+# per request (StageUnavailable) when their library is absent;
+# these two are operator-supplied files, so an unset path is a
+# deployment error the startup gate can name exactly (TW-1505).
+_MODEL_PATH_ENVS = (_YUNET_MODEL_ENV, _MINIFASNET_MODEL_ENV)
+
+
+def missing_model_paths(env: dict | None = None) -> list[str]:
+    """Env-configured model paths that are unset or blank.
+
+    The router refuses to build the production pipeline with
+    capture enabled while this list is non-empty (TW-1505,
+    finding V2): a missing YuNet or MiniFASNet path used to
+    surface only as a None score at decision time, which the
+    verdict then counted as clean.
+    """
+    source = os.environ if env is None else env
+    return [name for name in _MODEL_PATH_ENVS if not str(source.get(name, "")).strip()]
+
 
 class OcrAdapter:
     def __init__(self):
