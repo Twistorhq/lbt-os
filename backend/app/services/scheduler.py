@@ -282,6 +282,31 @@ def _job_social_tick() -> None:
         log.error("[scheduler] Social tick failed: %s", exc)
 
 
+def _job_social_notify_delivery() -> None:
+    """Every minute — Twistor Social Notify delivery worker (TW-1515).
+
+    Drains the rsn_notifications outbox (social/notify_worker.
+    run_delivery): fans each welfare case out to every trusted
+    contact and delivers what the Notify side can actually send.
+    Until a channel directory and provider credentials are
+    provisioned, a run fans out and records the honest
+    undelivered reasons — it sends nothing and marks nothing
+    sent. Fire-and-forget like every job in this module: errors
+    are logged, never raised.
+    """
+    try:
+        from ..social import notify_worker
+
+        result = notify_worker.run_delivery(get_db())
+        if result.get("sent"):
+            log.info(
+                "[scheduler] Social notify delivery sent %d notices",
+                result["sent"],
+            )
+    except Exception as exc:
+        log.error("[scheduler] Social notify delivery failed: %s", exc)
+
+
 # ---------------------------------------------------------------------------
 # Scheduler lifecycle
 # ---------------------------------------------------------------------------
@@ -341,10 +366,19 @@ def start_scheduler() -> None:
         misfire_grace_time=60,
     )
 
+    # Every minute — Twistor Social Notify delivery worker (TW-1515)
+    _scheduler.add_job(
+        _job_social_notify_delivery,
+        IntervalTrigger(minutes=1),
+        id="social_notify_delivery",
+        replace_existing=True,
+        misfire_grace_time=60,
+    )
+
     _scheduler.start()
     log.info(
-        "[scheduler] Started — 5 jobs registered "
-        "(sync/brief/audit/verify-retention/social-tick)"
+        "[scheduler] Started — 6 jobs registered "
+        "(sync/brief/audit/verify-retention/social-tick/social-notify-delivery)"
     )
 
 
