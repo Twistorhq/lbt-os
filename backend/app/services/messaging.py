@@ -1031,6 +1031,18 @@ def _money(value: Any) -> str:
         return "$0"
 
 
+# TW-1467: customer PII fields that must never enter channel-bot LLM
+# context, on any plan tier. Bots reason over operational fields only.
+_BOT_CONTEXT_PII_FIELDS = {"name", "email", "notes", "phone", "phone_number"}
+
+
+def _strip_bot_context_pii(rows: list[dict]) -> list[dict]:
+    return [
+        {key: value for key, value in row.items() if key not in _BOT_CONTEXT_PII_FIELDS}
+        for row in rows
+    ]
+
+
 def _build_connected_data_context(db: Client, org_id: str, question: str) -> str:
     from .metrics import (
         get_dashboard_metrics,
@@ -1064,29 +1076,39 @@ def _build_connected_data_context(db: Client, org_id: str, question: str) -> str
     expenses = metrics.get("expenses", {})
     current_revenue = (current.get("revenue") or {}).get("total", 0)
 
-    leads_rows = _safe_table_rows(
-        db,
-        "leads",
-        "id, name, source, status, service_interest, estimated_value, notes, assigned_to, follow_up_at, contacted_at, created_at",
-        org_id,
-        limit=150,
-        order="created_at",
+    # TW-1467: raw rows are stripped of names, contact details, and
+    # free-text notes before they can reach bot context. The context is
+    # sent to the plan's LLM, which may be an external provider; the bot
+    # answers from operational fields (source, status, amounts, dates).
+    leads_rows = _strip_bot_context_pii(
+        _safe_table_rows(
+            db,
+            "leads",
+            "id, name, source, status, service_interest, estimated_value, notes, assigned_to, follow_up_at, contacted_at, created_at",
+            org_id,
+            limit=150,
+            order="created_at",
+        )
     )
-    sales_rows = _safe_table_rows(
-        db,
-        "sales",
-        "id, service, amount, cost, profit, payment_status, source, sold_at, notes",
-        org_id,
-        limit=150,
-        order="sold_at",
+    sales_rows = _strip_bot_context_pii(
+        _safe_table_rows(
+            db,
+            "sales",
+            "id, service, amount, cost, profit, payment_status, source, sold_at, notes",
+            org_id,
+            limit=150,
+            order="sold_at",
+        )
     )
-    customers_rows = _safe_table_rows(
-        db,
-        "customers",
-        "id, name, email, tags, lifetime_value, total_orders, last_purchase_at, notes, created_at",
-        org_id,
-        limit=120,
-        order="created_at",
+    customers_rows = _strip_bot_context_pii(
+        _safe_table_rows(
+            db,
+            "customers",
+            "id, name, email, tags, lifetime_value, total_orders, last_purchase_at, notes, created_at",
+            org_id,
+            limit=120,
+            order="created_at",
+        )
     )
     expense_rows = _safe_table_rows(
         db,
@@ -1208,10 +1230,13 @@ def _fuzzy_matches(question: str, tables: dict[str, list[dict]]) -> list[dict[st
 
 
 def _summarize_row(row: dict) -> str:
+    # TW-1467: "name" and "notes" deliberately absent — summaries feed LLM
+    # context and must stay free of customer PII even if a caller passes
+    # unstripped rows.
     preferred = [
-        "name", "service", "description", "source", "status", "amount", "estimated_value",
+        "service", "description", "source", "status", "amount", "estimated_value",
         "category", "vendor", "payment_status", "sold_at", "expense_date", "created_at",
-        "last_purchase_at", "notes",
+        "last_purchase_at",
     ]
     parts = []
     for key in preferred:
