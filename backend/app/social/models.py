@@ -350,6 +350,18 @@ class WelfareResponseIn(_Strict):
     ] = "none"
 
 
+class TrustedContactCreate(_Strict):
+    """Set the member's trusted contact (TW-1496). The wire carries
+    the raw channel exactly once, at set time; the server stores
+    only its hash (rsn_trusted_contacts.contact_channel_hash), the
+    same posture as the rest of this schema. The channel is used
+    solely by the welfare flow's emergency notice, via Notify."""
+
+    contact_name: str = Field(min_length=1, max_length=120)
+    contact_channel: str = Field(min_length=3, max_length=320)
+    relationship: str | None = Field(default=None, max_length=80)
+
+
 class ReviewCreate(_Strict):
     event_id: UUID
     subject_type: Literal["person", "event", "guest_pass"]

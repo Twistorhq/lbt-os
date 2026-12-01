@@ -11,6 +11,9 @@ Profiles still delegate to a service stub that answers an honest
 TW-941 adds the feed routes (posts, comments, reactions), the
 standing/rewards read, and report intake: a filed report lands in
 rsn_reports, the safety queue the TW-940 Safety Desk triages.
+TW-1496 adds the trusted-contact routes; the welfare escalation
+behind the welfare route now executes (case, frozen evidence,
+enqueued Notify) instead of only recording a claim shape.
 
 Auth: Twistor Identity JWT (RS256), verified through the identity
 service exactly as Telemetry does. The member's user_id is the token
@@ -399,6 +402,27 @@ def respond_welfare_check(
             status_code=422, detail="event_id in body must match the path"
         )
     return _call(service.respond_welfare_check, db, UUID(claims["sub"]), payload)
+
+
+@router.post("/me/trusted-contacts", status_code=201)
+@limiter.limit("60/minute")
+def add_trusted_contact(
+    request: Request,
+    payload: models.TrustedContactCreate,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    return _call(service.add_trusted_contact, db, UUID(claims["sub"]), payload)
+
+
+@router.get("/me/trusted-contacts")
+@limiter.limit("300/minute")
+def list_trusted_contacts(
+    request: Request,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    return _call(service.list_trusted_contacts, db, UUID(claims["sub"]))
 
 
 @router.post("/events/{event_id}/complete")

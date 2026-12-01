@@ -96,6 +96,9 @@ EXPECTED_ROUTES = {
     ("DELETE", "/social/posts/{post_id}/reactions/{kind}"),
     ("GET", "/social/profiles/me/standing"),
     ("GET", "/social/me/standing"),
+    # TW-1496 trusted contacts (the welfare flow's notify target).
+    ("POST", "/social/me/trusted-contacts"),
+    ("GET", "/social/me/trusted-contacts"),
 }
 
 
