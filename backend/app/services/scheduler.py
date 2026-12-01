@@ -25,41 +25,28 @@ from apscheduler.triggers.interval import IntervalTrigger
 from ..auth import get_clerk_user_email, get_clerk_user_phone
 from ..config import settings
 from ..database import get_db
-from .call_service import _mask_number
 from .email import send_sync_complete, send_weekly_brief
 from .integrations import SUPPORTED_PROVIDERS, sync_all_connections_for_org
 from .metrics import get_dashboard_metrics
 
 log = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# SMS helper — fire-and-forget, silently skips if Twilio is not configured
-# ---------------------------------------------------------------------------
-
-def _send_sms(*, to: str, body: str) -> None:
-    # TW-1470 (standard 5 / TW-552 PII doctrine): the destination number
-    # is never logged raw. _mask_number is the same helper the
-    # missed-call layer logs with (call_service.py).
-    if not all([settings.twilio_account_sid, settings.twilio_auth_token, settings.twilio_from_number]):
-        log.debug("SMS skipped (Twilio not configured): %s", _mask_number(to))
-        return
-    try:
-        from twilio.rest import Client
-        client = Client(settings.twilio_account_sid, settings.twilio_auth_token)
-        client.messages.create(to=to, from_=settings.twilio_from_number, body=body)
-        log.info("SMS sent to %s", _mask_number(to))
-    except Exception as exc:
-        log.warning("SMS failed (%s): %s", _mask_number(to), exc)
-
-
 def _weekly_brief_sms(
     *,
+    db,
+    org_id: str,
     to: str,
     org_name: str,
     metrics: dict[str, Any],
     actions: list[dict[str, Any]] | None = None,
 ) -> None:
-    """Compose and send the Monday morning brief as a short SMS."""
+    """Compose and send the Monday morning brief as a short SMS.
+
+    TW-1475: sends ride services/trades_sms (the sanctioned Trades
+    SMS path over the Notify twilio_sms provider) so the delivery is
+    recorded per message; an unconfigured deploy returns an honest
+    not-configured result and the brief job proceeds. Masked-number
+    logging (TW-1470) lives in trades_sms now."""
     r = metrics.get("revenue", {})
     leads_m = metrics.get("leads", {})
     revenue    = f"${(r.get('total') or 0):,.0f}"
@@ -85,7 +72,11 @@ def _weekly_brief_sms(
         lines.append(sms_action)
     lines.append(f"Dashboard: {dashboard}")
 
-    _send_sms(to=to, body="\n".join(lines))
+    from . import trades_sms
+
+    trades_sms.send_sms(
+        db, org_id, to=to, body="\n".join(lines), workflow="weekly_brief"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -168,7 +159,7 @@ def _job_weekly_brief() -> None:
             if email:
                 send_weekly_brief(to=email, org_name=org_name, metrics=metrics, actions=brief_actions)
             if phone:
-                _weekly_brief_sms(to=phone, org_name=org_name, metrics=metrics, actions=brief_actions)
+                _weekly_brief_sms(db=db, org_id=org_id, to=phone, org_name=org_name, metrics=metrics, actions=brief_actions)
 
             log.info("[scheduler] Weekly brief sent for org %s (email=%s, sms=%s)", org_id, bool(email), bool(phone))
         except Exception as exc:
