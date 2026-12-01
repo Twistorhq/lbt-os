@@ -1650,6 +1650,16 @@ def reveal_event_location(db, user_id: UUID, event_id: UUID, *, now=None) -> dic
             raise ForbiddenError("location is not available")
         if ctx.trust_band == "restricted":
             raise ForbiddenError("location is not available")
+        if ctx.restricted or ctx.suspended:
+            # TW-1498 (Phase 1 finding X3): a Safety Desk restriction
+            # or suspension binds at reveal time too. New RSVPs were
+            # already refused, but the exact address of an event the
+            # member joined before the sanction must not leak either.
+            # The suspension half is belt-and-braces (can_write above
+            # already excludes suspended members); the restriction
+            # half is the hole this closes. Same generic refusal as
+            # every other reveal failure.
+            raise ForbiddenError("location is not available")
         rsvp = _fetch_one(db, "rsn_rsvps", event_id=event["id"], user_id=ctx.user_id)
         if rsvp is None or rsvp.get("status") != "going":
             raise ForbiddenError("location is not available")
