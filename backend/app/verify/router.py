@@ -196,9 +196,7 @@ def withdraw_consent_route(
 
     from .engine.consent import withdraw_consent
 
-    return withdraw_consent(
-        store, claims["sub"], at=datetime.now(timezone.utc)
-    )
+    return withdraw_consent(store, claims["sub"], at=datetime.now(timezone.utc))
 
 
 class SessionCreate(BaseModel):

@@ -21,12 +21,12 @@ from __future__ import annotations
 
 import random
 from datetime import datetime, timezone
+from unittest.mock import MagicMock
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from unittest.mock import MagicMock
 
 from app.database import get_db
 from app.limiter import limiter
@@ -67,9 +67,7 @@ def _build_app(*, authenticated: bool = True, capture_enabled: bool = True) -> F
     app.dependency_overrides[verify_router.get_pipeline] = lambda: pipeline
     app.dependency_overrides[verify_router.get_store] = lambda: store
     if authenticated:
-        app.dependency_overrides[verify_router._verified_claims] = lambda: {
-            "sub": USER
-        }
+        app.dependency_overrides[verify_router._verified_claims] = lambda: {"sub": USER}
     app.state.test_store = store
     return app
 
