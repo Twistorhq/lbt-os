@@ -291,6 +291,23 @@ class TestNonDeskActors:
         with pytest.raises(service.ForbiddenError):
             _open(db, staffer, case["id"])
 
+    def test_banned_staffer_still_refused(self, db, group, event):
+        # Rosa's optional minor on the TW-1499 gate: the ban refusal
+        # is inherited from _require_desk (_require_not_banned runs
+        # before the role check); pin it on this surface too. The
+        # banned staffer here holds full voice standing AND an
+        # active desk row, so the ban alone does the refusing.
+        member, case = _welfare_case(db, group, event)
+        staffer = add_member(db, banned=True)
+        _add_staff_row(db, staffer)
+        ctx = service.get_member_context(db, staffer)
+        assert ctx.banned is True
+        assert ctx.can_write is False
+        before = len(_audit_rows(db))
+        with pytest.raises(service.ForbiddenError):
+            _open(db, staffer, case["id"])
+        assert len(_audit_rows(db)) == before
+
 
 # ---------------------------------------------------------------------------
 # (5) Every open is audit-logged through the desk audit path.
