@@ -1,6 +1,6 @@
 """TW-622 Twistor Telemetry — service: ingest, insights, budgets (TDD RED)."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 import pytest
@@ -71,11 +71,14 @@ def _db_with(budget=None, events=None):
 
 
 def _budget_row(used=0, cap=1000):
+    # period_start must be the current UTC month: get_or_create_budget
+    # rolls a stale period over and resets used to 0 (TW-1469).
+    period_start = datetime.now(timezone.utc).date().replace(day=1)
     return {
         "org_id": "org-1",
         "monthly_cap": cap,
         "used": used,
-        "period_start": "2026-10-01",
+        "period_start": period_start.isoformat(),
         "warn_sent": False,
     }
 

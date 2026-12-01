@@ -300,11 +300,17 @@ class MissedCallTests(unittest.TestCase):
                  if t["event_type"] == "missed_call.detected"]), 1)
 
     def test_missed_view_masks_numbers(self):
+        from datetime import datetime, timedelta, timezone
+
+        # The missed view serves a trailing 7-day window counted from now,
+        # so the seeded call must be recent relative to the run (TW-1469).
+        recent = (datetime.now(timezone.utc) - timedelta(days=1)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ")
         self.db._tables["call_logs"].append({
             "id": "log-1", "org_id": ORG_ID, "twilio_call_sid": CALL_SID,
             "direction": "inbound", "from_number": CALLER,
             "from_number_hash": hashlib.sha256(CALLER.encode()).hexdigest(),
-            "to_number": SHOP_NUMBER, "started_at": "2026-10-16T10:00:00Z",
+            "to_number": SHOP_NUMBER, "started_at": recent,
             "status": "no-answer",
         })
         self.db._tables["missed_call_recoveries"].append({
