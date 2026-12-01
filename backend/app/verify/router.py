@@ -4,9 +4,11 @@ The boundary every consumer (Twistor Identity first) talks to:
 
 - POST /verify/sessions: create a session. Refused with 403 while
   the D3 production capture flag is off: capture cannot occur.
-  The caller may supply device_ref and network_ref, pre-hashed
-  velocity references; raw device or network identifiers never
-  reach this service.
+  The caller may supply a pre-hashed device_ref velocity
+  reference. The network velocity reference is derived by the
+  service from the connection itself (TW-1508) and keyed-hashed;
+  a caller-supplied network_ref is ignored, and raw device or
+  network identifiers never reach this service.
 - POST /verify/sessions/{id}/document and /selfie: guided-capture
   payloads over TLS. Images go to the encrypted staging path and
   nowhere else; identity data never travels in URLs.
@@ -217,9 +219,13 @@ def withdraw_consent_route(
 class SessionCreate(BaseModel):
     document_type: str
     tier_requested: int = 2
-    # Pre-hashed velocity references (device, network), supplied
-    # by the calling client. The verify service never sees the raw
-    # identifiers these were hashed from.
+    # The device velocity reference, pre-hashed by the calling
+    # client; the verify service never sees the raw identifier it
+    # was hashed from. network_ref is still accepted in the
+    # payload for compatibility but is IGNORED (TW-1508): the
+    # network reference is derived server-side from the
+    # connection, so no caller can choose the reference it is
+    # velocity-checked under.
     device_ref: str | None = None
     network_ref: str | None = None
 
@@ -264,13 +270,24 @@ def create_session(
         DocumentClassNotEnabled,
     )
 
+    # TW-1508: the network velocity reference comes from the
+    # connection the request actually arrived on, keyed-hashed by
+    # the pipeline. A proxied deployment must make request.client
+    # the real peer (the proxy-headers posture is a deployment
+    # setting); what the service never does is take the reference
+    # from the request body.
+    network_ref = (
+        pipeline.network_ref_for(request.client.host)
+        if request.client and request.client.host
+        else None
+    )
     try:
         view = pipeline.start_session(
             claims["sub"],
             body.document_type,
             body.tier_requested,
             device_ref=body.device_ref,
-            network_ref=body.network_ref,
+            network_ref=network_ref,
         )
     except CaptureDisabled as exc:
         raise HTTPException(status_code=403, detail=str(exc))

@@ -26,6 +26,17 @@ class FieldHasher:
         msg = f"field:{value}".encode("utf-8")
         return hmac.new(self._key, msg, hashlib.sha256).hexdigest()
 
+    def network_hash(self, value: str) -> str:
+        """Keyed hash of a network identifier (TW-1508).
+
+        The velocity network reference is derived server-side
+        from the connection, never supplied by the caller, and
+        hashed under its own domain so a network reference can
+        never collide with a document field hash.
+        """
+        msg = f"network:{value}".encode("utf-8")
+        return hmac.new(self._key, msg, hashlib.sha256).hexdigest()
+
     def anchor_hash(self, name: str, dob_iso: str, doc_number: str) -> str:
         """The identity anchor: one person, one verified identity."""
         msg = f"anchor:{name}|{dob_iso}|{doc_number}".encode("utf-8")
