@@ -614,7 +614,6 @@ class TestVerdict:
         assert v.status == "review"
         assert "identity_unverifiable" in v.reasons
 
-
     def test_missing_passive_liveness_can_never_pass(self):
         # TW-1505 (finding V2): when the passive-liveness model is
         # absent its score is None, and the pass branch counted
