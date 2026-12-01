@@ -272,9 +272,91 @@ class TestSessionCreateRefs:
             },
         )
         # m2: two of the three velocity dimensions were silently
-        # dead over HTTP. The refs are pre-hashed by the caller;
-        # the service never sees a raw identifier.
+        # dead over HTTP. The device ref is pre-hashed by the
+        # caller; the service never sees a raw identifier.
         kinds = {a.kind for a in pipeline.store.attempts}
+        assert {"document", "device", "network"} <= kinds
+        # TW-1508: the network reference is derived server-side
+        # from the connection and keyed-hashed by the service.
+        # The caller-supplied network_ref above ("net-hash-1") is
+        # ignored: no attempt is recorded under it.
+        network_keys = {
+            a.key for a in pipeline.store.attempts if a.kind == "network"
+        }
+        assert network_keys == {pipeline.network_ref_for("testclient")}
+
+
+class TestRealDependencyAcrossRequests:
+    """TW-1508 (finding V5): the suites above share one pipeline
+    instance per app, which hid the state loss. This test wires
+    the production dependency shape: a factory that builds a
+    FRESH pipeline per request, exactly like get_pipeline, over
+    one shared store. The flow can only pass if session state
+    lives in the store, not in a pipeline instance."""
+
+    def test_full_flow_with_a_fresh_pipeline_per_request(self):
+        from app.verify.engine.consent import grant_consent
+        from app.verify.engine.staging import InMemoryStaging
+        from tests.test_verify_engine_pipeline import (
+            AMA_DOC,
+            AMA_SELFIE,
+            _frames_for,
+        )
+
+        store = InMemoryVerifyStore()
+        staging = InMemoryStaging()
+
+        def factory() -> VerificationPipeline:
+            return VerificationPipeline(
+                store=store,
+                staging=staging,
+                hasher=FieldHasher(b"tw1508-router-test-key"),
+                encryptor=AesGcmEncryptor(bytes(range(32))),
+                ports=_ports(),
+                config=EngineConfig(production_capture_enabled=True),
+                rng=random.Random(7),
+                clock=lambda: NOW,
+            )
+
+        app = FastAPI()
+        app.state.limiter = limiter
+        app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+        app.include_router(verify_router.router, prefix="/api/v1")
+        app.dependency_overrides[get_db] = lambda: MagicMock()
+        app.dependency_overrides[verify_router.get_pipeline] = factory
+        app.dependency_overrides[verify_router._verified_claims] = lambda: {
+            "sub": USER
+        }
+
+        grant_consent(store, USER, "passport")
+        client = TestClient(app, raise_server_exceptions=False)
+        created = client.post(
+            "/api/v1/verify/sessions",
+            json={"document_type": "passport", "device_ref": "dev-hash-1"},
+        )
+        assert created.status_code == 201
+        session_id = created.json()["verification_id"]
+        doc = client.post(
+            f"/api/v1/verify/sessions/{session_id}/document",
+            json={"image_b64": _b64(AMA_DOC)},
+        )
+        assert doc.status_code == 200
+        live = client.post(f"/api/v1/verify/sessions/{session_id}/liveness")
+        assert live.status_code == 200
+        challenges = live.json()["challenges"]
+        # The issued set is persisted on the session row, where
+        # the next request's fresh pipeline reads it.
+        assert store.get_session(session_id)["liveness_challenges"] == challenges
+        selfie = client.post(
+            f"/api/v1/verify/sessions/{session_id}/selfie",
+            json={
+                "image_b64": _b64(AMA_SELFIE),
+                "frames": _frames_for(challenges),
+            },
+        )
+        assert selfie.status_code == 200
+        assert selfie.json()["status"] == "passed"
+        kinds = {a.kind for a in store.attempts}
         assert {"document", "device", "network"} <= kinds
 
 

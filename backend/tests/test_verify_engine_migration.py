@@ -22,6 +22,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 V2_PATH = REPO_ROOT / "supabase" / "migration_verify_v2.sql"
 V3_PATH = REPO_ROOT / "supabase" / "migration_verify_v3.sql"
+V4_PATH = REPO_ROOT / "supabase" / "migration_verify_v4.sql"
 
 
 @pytest.fixture(scope="module")
@@ -98,3 +99,36 @@ class TestSessionDocumentTypeColumn:
     def test_down_section_present(self, v3_sql):
         assert "DOWN section" in v3_sql
         assert re.search(r"DROP COLUMN IF EXISTS\s+document_type", v3_sql)
+
+
+@pytest.fixture(scope="module")
+def v4_sql() -> str:
+    assert V4_PATH.exists(), "supabase/migration_verify_v4.sql missing"
+    return V4_PATH.read_text()
+
+
+class TestSessionWorkingStateColumns:
+    """TW-1508 (finding V5): the issued liveness challenges and
+    the device/network velocity references are session working
+    state. They lived in one pipeline instance's memory, so a new
+    pipeline per request lost them; v4 gives them durable
+    carriers on vfy_sessions, following the v3 pattern."""
+
+    def test_adds_the_three_columns_idempotently(self, v4_sql):
+        for column in ("device_ref", "network_ref", "liveness_challenges"):
+            assert re.search(
+                rf"ALTER TABLE vfy_sessions\s+ADD COLUMN IF NOT EXISTS\s+{column}",
+                v4_sql,
+                re.IGNORECASE,
+            ), f"v4 must add {column} to vfy_sessions, idempotently"
+
+    def test_no_new_tables_no_rls_changes_attributed(self, v4_sql):
+        assert not re.search(r"CREATE TABLE", v4_sql, re.IGNORECASE)
+        assert not re.search(r"DROP TABLE", v4_sql, re.IGNORECASE)
+        assert not re.search(r"CREATE POLICY|ALTER TABLE vfy_sessions ENABLE", v4_sql)
+        assert "Prepared by Twistor Holdings LLC" in v4_sql
+
+    def test_down_section_present(self, v4_sql):
+        assert "DOWN section" in v4_sql
+        for column in ("device_ref", "network_ref", "liveness_challenges"):
+            assert re.search(rf"DROP COLUMN IF EXISTS\s+{column}", v4_sql)

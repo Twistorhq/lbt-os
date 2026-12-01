@@ -746,3 +746,59 @@ class TestServerSideLandmarks:
         verdict = pipe.submit_selfie(session.id, "u-ama", AMA_SELFIE, burst)
         assert verdict.status == "review"
         assert pipe.store.verification_states == {}
+
+
+# --------------------------------------- session state persistence (TW-1508)
+
+
+class TestSessionStateSurvivesPipelineInstances:
+    """TW-1508 (finding V5): get_pipeline builds a new pipeline
+    per request, but the issued liveness challenges and the
+    device/network velocity references lived in the pipeline's
+    in-memory _context. The selfie step scored a new random
+    challenge set the client never saw, and velocity limits never
+    applied. Both now persist on the vfy_sessions row."""
+
+    def test_challenges_and_refs_live_on_the_session_row(self):
+        store = InMemoryVerifyStore()
+        staging = InMemoryStaging()
+        first = _pipeline(store=store, staging=staging)
+        second = _pipeline(store=store, staging=staging)
+        grant_consent(store, "u-ama", "passport")
+        session = first.start_session(
+            "u-ama", "passport", device_ref="dev-hash-1", network_ref="net-hash-1"
+        )
+        row = store.get_session(session.id)
+        assert row["device_ref"] == "dev-hash-1"
+        assert row["network_ref"] == "net-hash-1"
+        second.submit_document(session.id, "u-ama", AMA_DOC)
+        challenges = first.begin_liveness(session.id, "u-ama")
+        assert store.get_session(session.id)["liveness_challenges"] == challenges
+        # A different pipeline instance completes the flow: it
+        # scores the issued challenges, and velocity sees all
+        # three dimensions.
+        verdict = second.submit_selfie(
+            session.id, "u-ama", AMA_SELFIE, _frames_for(challenges)
+        )
+        assert verdict.status == "passed"
+        kinds = {a.kind for a in store.attempts}
+        assert {"document", "device", "network"} <= kinds
+
+    def test_selfie_without_issued_challenges_fails_closed(self):
+        # begin_liveness never ran, so no issued set exists. The
+        # old code invented a fresh random set at the selfie step
+        # and scored the client against challenges it never saw;
+        # now active liveness fails closed to review.
+        store = InMemoryVerifyStore()
+        pipe = _pipeline(store=store)
+        grant_consent(store, "u-ama", "passport")
+        session = pipe.start_session("u-ama", "passport")
+        pipe.submit_document(session.id, "u-ama", AMA_DOC)
+        verdict = pipe.submit_selfie(
+            session.id,
+            "u-ama",
+            AMA_SELFIE,
+            _frames_for(["turn_left", "turn_right", "blink"]),
+        )
+        assert verdict.status == "review"
+        assert store.verification_states == {}
