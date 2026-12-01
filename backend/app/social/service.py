@@ -508,18 +508,71 @@ def unblock_member(db, user_id: UUID, blocked_id: UUID) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Profiles (later Phase 4 slice; outside TW-660 scope, still honest)
+# Profiles (TW-1501, Phase 1 finding X6): the member's own rsn_profiles
+# row. The member is resolved from the verified token by the router;
+# nothing here takes an identity from a request body. A display name
+# is not cosmetic: hosts are promised as named on the public page,
+# and the location reveal carries the viewer's display name as its
+# screenshot watermark (Section 8), so reveal refuses a viewer who
+# has none (see reveal_event_location).
 # ---------------------------------------------------------------------------
 
 
+def _profile_out(row: dict) -> models.ProfileOut:
+    created = _parse_ts(row.get("created_at")) or _utcnow()
+    updated = _parse_ts(row.get("updated_at")) or created
+    return models.ProfileOut(
+        user_id=UUID(str(row["user_id"])),
+        display_name=row["display_name"],
+        bio=row.get("bio"),
+        avatar_ref=row.get("avatar_ref"),
+        home_metro=row.get("home_metro"),
+        locale=row.get("locale") or "en",
+        show_attendance_default=bool(row.get("show_attendance_default", True)),
+        show_standing_default=bool(row.get("show_standing_default", True)),
+        created_at=created,
+        updated_at=updated,
+    )
+
+
 def get_my_profile(db, user_id: UUID) -> models.ProfileOut:
-    raise _todo("a later Phase 4 slice (profiles are outside TW-660)")
+    ctx = get_member_context(db, user_id)
+    _require_not_banned(ctx)
+    row = _fetch_one(db, "rsn_profiles", user_id=ctx.user_id)
+    if row is None:
+        raise NotFoundError("no profile yet")
+    return _profile_out(row)
 
 
 def upsert_my_profile(
     db, user_id: UUID, payload: models.ProfileIn
 ) -> models.ProfileOut:
-    raise _todo("a later Phase 4 slice (profiles are outside TW-660)")
+    ctx = get_member_context(db, user_id)
+    _require_voice(ctx)
+    now = _utcnow()
+    fields = {
+        "display_name": payload.display_name,
+        "bio": payload.bio,
+        "avatar_ref": payload.avatar_ref,
+        "home_metro": payload.home_metro,
+        "locale": payload.locale,
+        "show_attendance_default": payload.show_attendance_default,
+        "show_standing_default": payload.show_standing_default,
+    }
+    existing = _fetch_one(db, "rsn_profiles", user_id=ctx.user_id)
+    if existing is None:
+        row = _insert(
+            db,
+            "rsn_profiles",
+            {"user_id": ctx.user_id, **fields, "created_at": now, "updated_at": now},
+        )
+        return _profile_out(row)
+    # rsn_profiles is keyed by user_id (its primary key), not by an id
+    # column, so the update filters on user_id directly.
+    db.table("rsn_profiles").update({**fields, "updated_at": now}).eq(
+        "user_id", ctx.user_id
+    ).execute()
+    return _profile_out(_fetch_one(db, "rsn_profiles", user_id=ctx.user_id))
 
 
 # ---------------------------------------------------------------------------
@@ -1703,6 +1756,19 @@ def reveal_event_location(db, user_id: UUID, event_id: UUID, *, now=None) -> dic
         HOME_REVEAL_WINDOW if event["venue_type"] == "home" else VENUE_REVEAL_WINDOW
     )
     if starts is None or now < starts - window or (ends is not None and now > ends):
+        raise ForbiddenError("location is not available")
+    viewer_profile = _fetch_one(db, "rsn_profiles", user_id=ctx.user_id)
+    if (
+        viewer_profile is None
+        or not str(viewer_profile.get("display_name") or "").strip()
+    ):
+        # TW-1501 (Phase 1 finding X6): the payload below carries the
+        # viewer's display name as the Section 8 watermark. A viewer
+        # with no profile has no name to watermark with; refuse rather
+        # than let the watermark silently disappear. This binds every
+        # viewer, the host included: the first build gated only the
+        # non-host path, and Rosa's gate probe showed a host revealing
+        # their own event still shipped watermark_display_name as None.
         raise ForbiddenError("location is not available")
     if ctx.user_id != event["host_user_id"]:
         if not ctx.can_write or ctx.band_rank == 0:

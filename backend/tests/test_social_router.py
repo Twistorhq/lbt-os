@@ -115,9 +115,21 @@ class TestRoutesRegistered:
 
 
 class TestSkeletonHonesty:
-    def test_profile_get_is_501_until_phase_4(self, client):
-        resp = client.get("/api/v1/social/profiles/me")
-        assert resp.status_code == 501
+    def test_profile_get_maps_service_not_found_to_404(self, monkeypatch):
+        # TW-1501: profiles are implemented; the 501 stub contract is
+        # gone. The router's job is now mapping the service layer's
+        # answers, so record at the service seam (behavior lives in
+        # test_social_profiles_tw1501.py): a member with no profile
+        # row answers an honest 404, never a pretend profile.
+        def _no_profile(db, user_id):
+            raise social_router.service.NotFoundError("no profile yet")
+
+        monkeypatch.setattr(social_router.service, "get_my_profile", _no_profile)
+        app = _build_app(authenticated=True)
+        resp = TestClient(app, raise_server_exceptions=False).get(
+            "/api/v1/social/profiles/me"
+        )
+        assert resp.status_code == 404
 
     def test_group_create_maps_service_refusal_to_403(self, monkeypatch):
         # TW-660: group creation is implemented; the router's job is
