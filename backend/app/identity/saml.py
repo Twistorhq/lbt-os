@@ -7,9 +7,11 @@ IdP settings are encrypted at the application layer (Fernet) before they
 reach the idn_sso_configs table — the DB never sees a plaintext cert.
 """
 
+import hmac
 import json
 import logging
 import os
+import secrets
 import warnings
 from datetime import datetime, timezone
 
@@ -110,11 +112,19 @@ class SsoConfigIn(BaseModel):
     domains: list[str] = Field(default_factory=list)
 
 
-def _require_org_admin(
-    body: SsoConfigIn,
-    creds: HTTPAuthorizationCredentials = Depends(bearer),
-    db: Client = Depends(get_db),
+class SsoDomainIn(BaseModel):
+    org_id: str
+    domain: str
+
+
+def _org_admin_claims(
+    org_id: str,
+    creds: HTTPAuthorizationCredentials | None,
+    db: Client,
 ) -> dict:
+    """The org-admin gate shared by every SSO config endpoint: the
+    bearer token must verify, and its subject must be an owner or
+    admin of the org named by the request body."""
     if not creds:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="missing bearer token"
@@ -129,7 +139,7 @@ def _require_org_admin(
         db.table("idn_org_memberships")
         .select("role")
         .eq("user_id", claims["sub"])
-        .eq("org_id", body.org_id)
+        .eq("org_id", org_id)
         .limit(1)
         .execute()
     ).data
@@ -138,6 +148,28 @@ def _require_org_admin(
             status_code=status.HTTP_403_FORBIDDEN, detail="org admin required"
         )
     return claims
+
+
+def _require_org_admin(
+    body: SsoConfigIn,
+    creds: HTTPAuthorizationCredentials = Depends(bearer),
+    db: Client = Depends(get_db),
+) -> dict:
+    return _org_admin_claims(body.org_id, creds, db)
+
+
+def _require_domain_org_admin(
+    body: SsoDomainIn,
+    creds: HTTPAuthorizationCredentials = Depends(bearer),
+    db: Client = Depends(get_db),
+) -> dict:
+    """Same gate as _require_org_admin, keyed to the domain body
+    shape. TW-1504 fix round (Rosa gate FAIL on facadc5): the domain
+    endpoints originally depended on _require_org_admin, whose
+    SsoConfigIn body made FastAPI demand the IdP fields alongside
+    {org_id, domain} — challenge/verify answered 422 for every real
+    request, so verified_domains could never be populated."""
+    return _org_admin_claims(body.org_id, creds, db)
 
 
 @saml_router.post("/sso/config")
@@ -149,7 +181,17 @@ def sso_config(
     db: Client = Depends(get_db),
 ):
     """Store (or replace) an org's SAML IdP config. IdP settings are
-    encrypted at the app layer before storage."""
+    encrypted at the app layer before storage.
+
+    TW-1504 (finding V1): the config is stored DISABLED (pending).
+    Registering an IdP is not, by itself, trusted — a Twistor staff
+    approval (POST /sso/config/{org_id}/approve) is what enables it,
+    and ANY rewrite returns the config to pending, because swapping
+    the IdP certificate is exactly the takeover move. In-flight
+    domain challenges are cleared on rewrite; proven domain
+    ownership (verified_domains) survives, since it does not depend
+    on the IdP settings.
+    """
     blob = encrypt_sso_settings(
         {
             "idp_entity_id": body.idp_entity_id,
@@ -160,8 +202,9 @@ def sso_config(
     row = {
         "protocol": "saml",
         "settings_json": blob,
-        "domains": body.domains,
-        "is_enabled": True,
+        "domains": [d.strip().lower() for d in body.domains],
+        "is_enabled": False,
+        "domain_challenges": {},
     }
     existing = (
         db.table("idn_sso_configs")
@@ -174,13 +217,160 @@ def sso_config(
         (db.table("idn_sso_configs").update(row).eq("id", existing[0]["id"]).execute())
     else:
         db.table("idn_sso_configs").insert({"org_id": body.org_id, **row}).execute()
-    log.info("identity: SAML SSO configured for org %s", body.org_id)
+    log.info("identity: SAML SSO configured (pending approval) for org %s", body.org_id)
     return {
         "org_id": body.org_id,
         "protocol": "saml",
-        "enabled": True,
-        "domains": body.domains,
+        "enabled": False,
+        "domains": row["domains"],
     }
+
+
+def _get_config(db: Client, org_id: str) -> dict:
+    rows = (
+        db.table("idn_sso_configs").select("*").eq("org_id", org_id).limit(1).execute()
+    ).data
+    if not rows:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="no SSO config for this org",
+        )
+    return rows[0]
+
+
+@saml_router.post("/sso/config/{org_id}/approve")
+@limiter.limit("10/hour")  # B2
+def sso_config_approve(
+    org_id: str,
+    request: Request,
+    db: Client = Depends(get_db),
+):
+    """TW-1504: enable a pending SSO config — Twistor staff only.
+
+    Gated by the TWISTOR_IDENTITY_STAFF_TOKEN env secret presented
+    in the X-Twistor-Staff-Token header (constant-time compare).
+    Fails CLOSED: with no staff token configured the endpoint is
+    503, so a deployment that never sets the token can never enable
+    a config through this route.
+    """
+    expected = os.environ.get("TWISTOR_IDENTITY_STAFF_TOKEN")
+    if not expected:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="staff approval is not configured on this deployment",
+        )
+    provided = request.headers.get("x-twistor-staff-token") or ""
+    if not hmac.compare_digest(provided, expected):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="staff token required"
+        )
+    config_row = _get_config(db, org_id)
+    (
+        db.table("idn_sso_configs")
+        .update({"is_enabled": True})
+        .eq("id", config_row["id"])
+        .execute()
+    )
+    log.info("identity: SAML SSO approved for org %s", org_id)
+    return {"org_id": org_id, "protocol": "saml", "enabled": True}
+
+
+# ---------------------------------------------------------------------------
+# Domain ownership proof (DNS TXT challenge)
+# ---------------------------------------------------------------------------
+
+DOMAIN_VERIFICATION_PREFIX = "twistor-sso-domain-verification="
+
+
+def _txt_records(domain: str) -> list[str]:
+    """TXT records for a domain, flattened. Empty on any failure —
+    callers fail closed. Isolated so tests can monkeypatch it."""
+    try:
+        import dns.resolver
+    except ImportError:
+        log.warning("identity: dnspython not installed; TXT lookup unavailable")
+        return []
+    try:
+        answers = dns.resolver.resolve(domain, "TXT")
+    except Exception:
+        return []
+    records = []
+    for answer in answers:
+        parts = getattr(answer, "strings", None)
+        if parts:
+            records.append(b"".join(parts).decode("utf-8", "replace"))
+        else:
+            records.append(str(answer).strip('"'))
+    return records
+
+
+@saml_router.post("/sso/config/domains/challenge")
+@limiter.limit("10/hour")  # B2
+def sso_domain_challenge(
+    request: Request,
+    body: SsoDomainIn,
+    claims: dict = Depends(_require_domain_org_admin),
+    db: Client = Depends(get_db),
+):
+    """Issue a DNS TXT challenge for one of the org's CLAIMED domains.
+    The org proves control by publishing the returned value as a TXT
+    record; until then the domain counts for nothing at the ACS."""
+    config_row = _get_config(db, body.org_id)
+    domain = body.domain.strip().lower()
+    claimed = [d.strip().lower() for d in (config_row.get("domains") or [])]
+    if domain not in claimed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="domain is not one of this org's claimed domains",
+        )
+    token = DOMAIN_VERIFICATION_PREFIX + secrets.token_hex(16)
+    challenges = dict(config_row.get("domain_challenges") or {})
+    challenges[domain] = token
+    (
+        db.table("idn_sso_configs")
+        .update({"domain_challenges": challenges})
+        .eq("id", config_row["id"])
+        .execute()
+    )
+    return {"org_id": body.org_id, "domain": domain, "txt_value": token}
+
+
+@saml_router.post("/sso/config/domains/verify")
+@limiter.limit("10/hour")  # B2
+def sso_domain_verify(
+    request: Request,
+    body: SsoDomainIn,
+    claims: dict = Depends(_require_domain_org_admin),
+    db: Client = Depends(get_db),
+):
+    """Check the TXT challenge; on a match the domain joins the org's
+    verified_domains — the only domains the ACS will ever trust."""
+    config_row = _get_config(db, body.org_id)
+    domain = body.domain.strip().lower()
+    challenges = dict(config_row.get("domain_challenges") or {})
+    expected = challenges.get(domain)
+    if not expected:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="no outstanding domain challenge; request one first",
+        )
+    if expected not in _txt_records(domain):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="TXT record not found for this domain yet",
+        )
+    verified = [d.strip().lower() for d in (config_row.get("verified_domains") or [])]
+    if domain not in verified:
+        verified.append(domain)
+    del challenges[domain]
+    (
+        db.table("idn_sso_configs")
+        .update({"verified_domains": verified, "domain_challenges": challenges})
+        .eq("id", config_row["id"])
+        .execute()
+    )
+    log.info("identity: domain %s verified for org %s", domain, body.org_id)
+    return {"org_id": body.org_id, "domain": domain, "verified": True}
 
 
 # ---------------------------------------------------------------------------
@@ -301,14 +491,24 @@ def saml_login(
 @saml_router.post("/sso/saml/{org_id}/acs")
 @limiter.limit("20/minute")  # B2
 async def saml_acs(org_id: str, request: Request, db: Client = Depends(get_db)):
-    """Assertion Consumer Service: validate the IdP response, provision the
-    user + org membership, and mint a Twistor session.
+    """Assertion Consumer Service: validate the IdP response and mint a
+    Twistor session for the asserted user.
 
-    B5: a valid, signature-checked assertion from the org's PINNED IdP
-    (strict mode + wantAssertionsSigned + org-admin-registered x509 cert)
-    IS the email verification — the IdP cryptographically vouches for the
-    NameID — so email-match auto-link to an existing account is safe here,
-    unlike unverified OAuth profiles. Documented choice: auto-link allowed.
+    B5, REWRITTEN by TW-1504 (finding V1): the old text claimed that a
+    signature-checked assertion makes email-match auto-link safe. It
+    does not: the cert that pins the IdP is registered by the org
+    admin, so any org owner could pin THEIR OWN IdP and assert any
+    email — the assertion only proves the IdP vouches for the email,
+    not that the org has any right to the account. Auto-link now
+    requires BOTH:
+      (a) the asserted email's domain is one the org has PROVEN it
+          owns (DNS TXT challenge -> verified_domains), and
+      (b) for an existing account, the user is ALREADY a member of
+          this org.
+    Otherwise the ACS refuses (403): no session, no membership, no
+    verified stamp. A non-member must sign in normally and link SSO
+    explicitly. Brand-new users are provisioned only under a
+    verified domain.
     """
     config_row = _get_enabled_config(db, org_id)
     form = await request.form()
@@ -337,14 +537,53 @@ async def saml_acs(org_id: str, request: Request, db: Client = Depends(get_db)):
         )
     email = email.strip().lower()
 
+    # TW-1504 gate (a): the org must have PROVEN ownership of the
+    # asserted email's domain. The claimed `domains` list alone is
+    # self-asserted and counts for nothing here.
+    domain = email.rsplit("@", 1)[-1]
+    verified_domains = [
+        d.strip().lower() for d in (config_row.get("verified_domains") or [])
+    ]
+    if domain not in verified_domains:
+        log.warning(
+            "identity: SAML ACS refused for org %s: domain %s not verified",
+            org_id,
+            domain,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="SSO sign-in refused: this org has not proven ownership "
+            "of the asserted email domain",
+        )
+
     existing = (
         db.table("idn_users").select("*").eq("email", email).limit(1).execute()
     ).data
-    # B5: the signature-checked assertion just proved the IdP vouches for
-    # this email, so stamp email_verified_at for existing users too.
     verified_at = _now_iso()
     if existing:
         user = existing[0]
+        # TW-1504 gate (b): an existing account is only ever signed in
+        # through an org it ALREADY belongs to. No silent membership,
+        # no stamp, no session otherwise.
+        membership = (
+            db.table("idn_org_memberships")
+            .select("id")
+            .eq("user_id", user["id"])
+            .eq("org_id", org_id)
+            .limit(1)
+            .execute()
+        ).data
+        if not membership:
+            log.warning(
+                "identity: SAML ACS refused for org %s: user %s is not a member",
+                org_id,
+                user["id"],
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="SSO sign-in refused: this account is not a member "
+                "of this org; sign in and link SSO explicitly",
+            )
         if not user.get("email_verified_at"):
             (
                 db.table("idn_users")
@@ -354,6 +593,8 @@ async def saml_acs(org_id: str, request: Request, db: Client = Depends(get_db)):
             )
             user["email_verified_at"] = verified_at
     else:
+        # New user under a domain the org has proven it owns:
+        # provisioning here is the legitimate enterprise flow.
         user = (
             db.table("idn_users")
             .insert(
@@ -364,16 +605,6 @@ async def saml_acs(org_id: str, request: Request, db: Client = Depends(get_db)):
             )
             .execute()
         ).data[0]
-
-    membership = (
-        db.table("idn_org_memberships")
-        .select("id")
-        .eq("user_id", user["id"])
-        .eq("org_id", org_id)
-        .limit(1)
-        .execute()
-    ).data
-    if not membership:
         db.table("idn_org_memberships").insert(
             {
                 "user_id": user["id"],

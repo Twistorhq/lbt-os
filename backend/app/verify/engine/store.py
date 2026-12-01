@@ -24,9 +24,23 @@ the fix round replaced design call 3 with the column.)
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Protocol
 
 from .velocity import AttemptRecord
+
+
+def _as_datetime(value) -> datetime:
+    """Coerce a stored timestamp (datetime or PostgREST ISO string)
+    to an aware datetime for comparisons (TW-1507)."""
+    if isinstance(value, datetime):
+        return value
+    parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        from datetime import timezone
+
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
 
 
 class VerifyStore(Protocol):
@@ -75,11 +89,24 @@ class VerifyStore(Protocol):
 
     def get_age_attestation(self, anchor_hash: str) -> dict | None: ...
 
+    def supersede_age_attestation(self, anchor_hash: str, at) -> None: ...
+
     def set_verification_state(self, user_id: str, **fields) -> None: ...
 
     def get_verification_state(self, user_id: str) -> dict | None: ...
 
     def add_retention_action(self, row: dict) -> dict: ...
+
+    # -- retention execution (TW-1507) --------------------------------------
+    def list_sessions(self) -> list[dict]: ...
+
+    def list_verification_states(self) -> list[dict]: ...
+
+    def list_due_retention_actions(self, now) -> list[dict]: ...
+
+    def mark_retention_action_executed(self, action_id: str, at, **fields) -> None: ...
+
+    def destroy_biometric(self, biometric_id: str, at, trigger: str) -> None: ...
 
     def record_attempt(self, session_id: str, record: AttemptRecord) -> None: ...
 
@@ -218,6 +245,11 @@ class InMemoryVerifyStore:
                 return row
         return None
 
+    def supersede_age_attestation(self, anchor_hash, at):
+        row = self.get_age_attestation(anchor_hash)
+        if row is not None:
+            row["superseded_at"] = at
+
     def set_verification_state(self, user_id, **fields):
         row = self.verification_states.setdefault(
             user_id,
@@ -238,6 +270,38 @@ class InMemoryVerifyStore:
         row = {"id": uuid.uuid4().hex, "executed_at": None, **row}
         self.retention_actions.append(row)
         return row
+
+    # -- retention execution (TW-1507) -------------------------------------------
+    def list_sessions(self):
+        return list(self.sessions.values())
+
+    def list_verification_states(self):
+        return list(self.verification_states.values())
+
+    def list_due_retention_actions(self, now):
+        return [
+            a
+            for a in self.retention_actions
+            if a["executed_at"] is None
+            and not a["hold"]
+            and _as_datetime(a["due_at"]) <= now
+        ]
+
+    def mark_retention_action_executed(self, action_id, at, **fields):
+        for action in self.retention_actions:
+            if action["id"] == action_id:
+                action["executed_at"] = at
+                action.update(fields)
+
+    def destroy_biometric(self, biometric_id, at, trigger):
+        # Tombstone, per the schema pair CHECK: the stamp and its
+        # trigger land together and the template is emptied, never
+        # left live under a destruction stamp.
+        for bio in self.biometrics:
+            if bio["id"] == biometric_id and bio["destroyed_at"] is None:
+                bio["destroyed_at"] = at
+                bio["destruction_trigger"] = trigger
+                bio["template_encrypted"] = b""
 
     # -- velocity ------------------------------------------------------------------
     def record_attempt(self, session_id, record):
@@ -421,6 +485,17 @@ class SupabaseVerifyStore:
         )
         return found.data[0] if found.data else None
 
+    def supersede_age_attestation(self, anchor_hash, at):
+        # TW-1506 (finding V6, withdrawal half): consumers read the
+        # attestation only while superseded_at IS NULL, so stamping
+        # it is what actually retires the member's age band.
+        (
+            self._db.table("vfy_age_attestations")
+            .update({"superseded_at": at.isoformat()})
+            .eq("identity_anchor_hash", anchor_hash)
+            .execute()
+        )
+
     def set_verification_state(self, user_id, **fields):
         anchor_hash = fields.pop("identity_anchor_hash", None)
         existing = self.get_verification_state(user_id)
@@ -451,6 +526,54 @@ class SupabaseVerifyStore:
 
     def add_retention_action(self, row):
         return self._one("vfy_retention_actions", row)
+
+    # -- retention execution (TW-1507) -------------------------------------------
+    def list_sessions(self):
+        return self._db.table("vfy_sessions").select("*").execute().data
+
+    def list_verification_states(self):
+        return self._db.table("vfy_verification_states").select("*").execute().data
+
+    def list_due_retention_actions(self, now):
+        rows = (
+            self._db.table("vfy_retention_actions")
+            .select("*")
+            .is_("executed_at", "null")
+            .execute()
+        ).data
+        return [a for a in rows if not a["hold"] and _as_datetime(a["due_at"]) <= now]
+
+    def mark_retention_action_executed(self, action_id, at, **fields):
+        payload = {
+            "executed_at": at.isoformat(),
+            **{
+                k: (v.isoformat() if isinstance(v, datetime) else v)
+                for k, v in fields.items()
+            },
+        }
+        (
+            self._db.table("vfy_retention_actions")
+            .update(payload)
+            .eq("id", action_id)
+            .execute()
+        )
+
+    def destroy_biometric(self, biometric_id, at, trigger):
+        # Tombstone pair (schema CHECK): stamp + trigger together,
+        # template emptied in the same update.
+        (
+            self._db.table("vfy_biometrics")
+            .update(
+                {
+                    "destroyed_at": at.isoformat(),
+                    "destruction_trigger": trigger,
+                    "template_encrypted": b"",
+                }
+            )
+            .eq("id", biometric_id)
+            .is_("destroyed_at", "null")
+            .execute()
+        )
 
     def record_attempt(self, session_id, record):
         # Attempts live under their own signal type. The decision

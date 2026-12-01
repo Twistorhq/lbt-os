@@ -27,6 +27,31 @@ ENGINE_VERSION = "tw-verify-engine-1.0.0"
 CONSENT_POLICY_VERSION = "biometric-policy-2026-10-20-v1"
 RETENTION_SCHEDULE_VERSION = "retention-schedule-2026-10-20-v1"
 
+# The text of those instruments, as presented to the member at the
+# consent moment (TW-1506: the routes that show this text are the
+# only path into capture, so the text lives with its version).
+CONSENT_POLICY_TEXT = (
+    "Twistor verification uses a face geometry template created from "
+    "your identity document photo and a selfie you provide. The "
+    "template is a mathematical representation of facial features; "
+    "it is used only to confirm that you are the person on your "
+    "document and to compute your age band. Your document image and "
+    "selfie are destroyed once the verification decision is made. "
+    "You may withdraw this consent at any time. Withdrawal takes "
+    "effect immediately: your verified standing is revoked, your "
+    "age attestation is superseded, and every stored face template "
+    "is scheduled for destruction under the retention schedule."
+)
+RETENTION_SCHEDULE_TEXT = (
+    "Face templates are kept only while your verification standing "
+    "is active. On withdrawal or revocation they are destroyed "
+    "immediately. If your account is dormant for 24 months, your "
+    "standing is dropped and your templates are destroyed. Staged "
+    "capture images from an unfinished session are swept after 72 "
+    "hours. Destruction is recorded as a tombstone entry; Twistor "
+    "never keeps a destroyed template."
+)
+
 _CAPTURE_ENV = "VFY_PRODUCTION_CAPTURE_ENABLED"
 _AFFIRMATIVE = {"1", "true", "yes", "on"}
 

@@ -85,7 +85,9 @@ def test_config_stores_encrypted_settings(client):
     row = rows[0]
     assert row["org_id"] == "org-1"
     assert row["protocol"] == "saml"
-    assert row["is_enabled"] is True
+    # TW-1504: configs are stored PENDING (disabled) until Twistor
+    # staff approve them; registration alone no longer enables SSO.
+    assert row["is_enabled"] is False
     assert row["domains"] == ["test.edu"]
     # Encrypted at rest: plaintext cert must not appear in the stored blob.
     assert "MIIBFAKECERTDATA" not in row["settings_json"]
@@ -124,6 +126,13 @@ def test_login_redirect_contains_saml_request(client, monkeypatch):
     tc, fakedb = client
     monkeypatch.setenv("TWISTOR_IDENTITY_PUBLIC_API_URL", "https://api.test")
     tc.post("/api/v1/identity/sso/config", json={"org_id": "org-1", **_idp_config()})
+    # TW-1504: the config lands pending; staff approval enables it.
+    monkeypatch.setenv("TWISTOR_IDENTITY_STAFF_TOKEN", "staff-secret")
+    r = tc.post(
+        "/api/v1/identity/sso/config/org-1/approve",
+        headers={"X-Twistor-Staff-Token": "staff-secret"},
+    )
+    assert r.status_code == 200, r.text
     r = tc.get("/api/v1/identity/sso/saml/org-1/login", follow_redirects=False)
     assert r.status_code in (302, 307), r.text
     location = r.headers["location"]
@@ -185,12 +194,15 @@ def acs_client(fakedb, monkeypatch):
     FakeSamlAuth.errors = []
     FakeSamlAuth.nameid = "prof@test.edu"
     FakeSamlAuth.attributes = {"email": ["prof@test.edu"]}
-    # Seed an enabled SSO config for org-1.
+    # Seed an enabled SSO config for org-1. TW-1504: the seed also
+    # carries verified_domains — it represents a fully onboarded org
+    # (staff-approved config + DNS-proven domain ownership).
     fakedb.table("idn_sso_configs").insert(
         {
             "org_id": "org-1",
             "protocol": "saml",
             "domains": ["test.edu"],
+            "verified_domains": ["test.edu"],
             "settings_json": saml.encrypt_sso_settings(_idp_config()),
             "is_enabled": True,
         }
@@ -247,14 +259,23 @@ def test_acs_unknown_org_404(acs_client):
 
 
 # --------------------------------------------------------------------------
-# B5: SAML ACS — signed assertion from the org's pinned IdP IS the email
-# verification, so email-match auto-link is safe; stamp verified_at.
+# B5, SUPERSEDED by TW-1504 (finding V1): the old claim — a signed
+# assertion from the org's pinned IdP makes email-match auto-link
+# safe — was the cross-org takeover. The stamp now applies only to an
+# existing user who is ALREADY a member, on a DNS-verified domain;
+# the refusal cases live in test_identity_saml_tw1504.py.
 # --------------------------------------------------------------------------
 
 
 def test_acs_existing_user_gets_email_verified_at_stamped(acs_client):
     tc, fakedb, calls = acs_client
-    fakedb.table("idn_users").insert({"email": "prof@test.edu"}).execute()
+    existing = (
+        fakedb.table("idn_users").insert({"email": "prof@test.edu"}).execute().data[0]
+    )
+    # TW-1504: the stamp requires existing membership in the org.
+    fakedb.table("idn_org_memberships").insert(
+        {"user_id": existing["id"], "org_id": "org-1", "role": "member"}
+    ).execute()
     r = tc.post("/api/v1/identity/sso/saml/org-1/acs", data={"SAMLResponse": "fake"})
     assert r.status_code == 200, r.text
     users = fakedb.tables["idn_users"]

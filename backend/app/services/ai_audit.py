@@ -8,10 +8,14 @@ Design:
   4. Persist the audit report to Supabase.
   5. Return the report (truncated for free-tier orgs).
 
-Plan → LLM routing:
+Plan → LLM routing (TW-1467):
+  settings.llm_provider is the single switch for every plan. The default
+  is "ollama", so no plan tier talks to a metered third party unless the
+  operator explicitly sets llm_provider=openai.
   basic   → Ollama (local, $0 cost — one audit/month allowed)
-  pro     → Ollama or OpenAI mini (configurable via settings)
-  premium → OpenAI GPT-4o  (best reasoning, reserved for premium tier)
+  pro     → provider per settings (OpenAI mini when llm_provider=openai)
+  premium → provider per settings (OpenAI GPT-4o when llm_provider=openai,
+            otherwise the same local Ollama as every other plan)
 """
 from __future__ import annotations
 
@@ -71,12 +75,16 @@ def _openai_client() -> OpenAI:
 
 
 def _get_llm_client_for_plan(plan: str) -> tuple[OpenAI, str, bool]:
-    if plan == "premium":
-        return _openai_client(), settings.openai_premium_model, True
-    if plan == "pro":
-        if settings.llm_provider == "openai":
+    # TW-1467: llm_provider governs EVERY plan. Premium used to force the
+    # OpenAI client even when the operator configured local Ollama, which
+    # sent org data (including lead PII via channel-bot context) to a
+    # metered third party. Now OpenAI is reachable only when the operator
+    # explicitly sets llm_provider=openai; the default stays local.
+    if settings.llm_provider == "openai":
+        if plan == "premium":
+            return _openai_client(), settings.openai_premium_model, True
+        if plan == "pro":
             return _openai_client(), settings.openai_model, True
-        return _ollama_client(), settings.ollama_model, False
     return _ollama_client(), settings.ollama_model, False
 
 

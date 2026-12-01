@@ -116,6 +116,13 @@ class ProfileOut(ProfileIn):
     updated_at: datetime
 
 
+class BlockCreate(_Strict):
+    """Block one member (TW-1500). The blocker is always the token
+    subject; the payload names only who is being blocked."""
+
+    user_id: UUID
+
+
 class GroupCreate(_Strict):
     name: str = Field(min_length=1, max_length=120)
     slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{2,63}$")
@@ -348,6 +355,18 @@ class WelfareResponseIn(_Strict):
         "exit_help_shown",
         "silent_alert",
     ] = "none"
+
+
+class TrustedContactCreate(_Strict):
+    """Set the member's trusted contact (TW-1496). The wire carries
+    the raw channel exactly once, at set time; the server stores
+    only its hash (rsn_trusted_contacts.contact_channel_hash), the
+    same posture as the rest of this schema. The channel is used
+    solely by the welfare flow's emergency notice, via Notify."""
+
+    contact_name: str = Field(min_length=1, max_length=120)
+    contact_channel: str = Field(min_length=3, max_length=320)
+    relationship: str | None = Field(default=None, max_length=80)
 
 
 class ReviewCreate(_Strict):

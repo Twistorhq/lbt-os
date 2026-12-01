@@ -5,6 +5,10 @@ Jobs:
   - Sunday 23:00 UTC  → sync all connections for Pro/Premium orgs
   - Monday 06:00 UTC  → weekly operating brief (email + SMS) for all Pro/Premium orgs
   - 1st Monday 07:00 UTC (monthly) → AI audit for all Pro/Premium orgs
+  - Hourly at :15 UTC → verify-engine retention execution (TW-1507)
+  - Every minute → Twistor Social session tick (midpoint welfare
+    prompts; prompt creation only — Notify delivery is a separate
+    wiring step, TW-1497)
 
 All jobs are fire-and-forget: errors are logged, never raised.
 Scheduler is started on FastAPI startup and shut down cleanly on shutdown.
@@ -16,10 +20,12 @@ from typing import Any
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 
 from ..auth import get_clerk_user_email, get_clerk_user_phone
 from ..config import settings
 from ..database import get_db
+from .call_service import _mask_number
 from .email import send_sync_complete, send_weekly_brief
 from .integrations import SUPPORTED_PROVIDERS, sync_all_connections_for_org
 from .metrics import get_dashboard_metrics
@@ -31,16 +37,19 @@ log = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 def _send_sms(*, to: str, body: str) -> None:
+    # TW-1470 (standard 5 / TW-552 PII doctrine): the destination number
+    # is never logged raw. _mask_number is the same helper the
+    # missed-call layer logs with (call_service.py).
     if not all([settings.twilio_account_sid, settings.twilio_auth_token, settings.twilio_from_number]):
-        log.debug("SMS skipped (Twilio not configured): %s", to)
+        log.debug("SMS skipped (Twilio not configured): %s", _mask_number(to))
         return
     try:
         from twilio.rest import Client
         client = Client(settings.twilio_account_sid, settings.twilio_auth_token)
         client.messages.create(to=to, from_=settings.twilio_from_number, body=body)
-        log.info("SMS sent to %s", to)
+        log.info("SMS sent to %s", _mask_number(to))
     except Exception as exc:
-        log.warning("SMS failed (%s): %s", to, exc)
+        log.warning("SMS failed (%s): %s", _mask_number(to), exc)
 
 
 def _weekly_brief_sms(
@@ -205,6 +214,74 @@ def _job_monthly_audit() -> None:
             log.error("[scheduler] Monthly audit failed for org %s: %s", org_id, exc)
 
 
+def _job_verify_retention() -> None:
+    """Hourly — execute the verify engine's retention state machine
+    (TW-1507, finding V4): due retention actions, the staging sweep,
+    abandoned-session expiry, and the 24-month dormancy drop.
+
+    Deliberately NOT gated on the production capture flag: the job
+    must already be running before capture is ever enabled, and
+    actions recorded while the flag is off still execute. Skips
+    cleanly when the template key is not provisioned (nothing can
+    have been captured without it). Fire-and-forget like every job
+    here: errors are logged, never raised.
+    """
+    log.info("[scheduler] Running verify retention job")
+    try:
+        import base64
+        import os
+        from datetime import datetime, timezone
+        from pathlib import Path
+
+        key_b64 = os.environ.get("VFY_TEMPLATE_KEY_B64")
+        if not key_b64:
+            log.warning(
+                "[scheduler] verify retention skipped: VFY_TEMPLATE_KEY_B64 not set"
+            )
+            return
+        from ..verify.engine.config import EngineConfig
+        from ..verify.engine.crypto import AesGcmEncryptor
+        from ..verify.engine.retention import run_retention
+        from ..verify.engine.staging import EncryptedFileStaging
+        from ..verify.engine.store import SupabaseVerifyStore
+
+        encryptor = AesGcmEncryptor(base64.b64decode(key_b64))
+        staging = EncryptedFileStaging(
+            Path(os.environ.get("VFY_STAGING_DIR", "/tmp/vfy-staging")), encryptor
+        )
+        summary = run_retention(
+            SupabaseVerifyStore(get_db()),
+            staging,
+            now=datetime.now(timezone.utc),
+            config=EngineConfig.from_env(),
+        )
+    except Exception as exc:
+        log.error("[scheduler] verify retention job failed: %s", exc)
+        return
+    log.info("[scheduler] verify retention done: %s", summary)
+
+
+def _job_social_tick() -> None:
+    """Every minute — Twistor Social session tick (TW-1497).
+
+    Drives the session clock (social/sessions.run_tick): at a live
+    event's midpoint, every checked-in attendee without a welfare
+    prompt gets one recorded. The tick CREATES prompt records; the
+    Notify delivery of those prompts is a separate wiring step and
+    is deliberately not folded in here. Fire-and-forget like every
+    job in this module: errors are logged, never raised.
+    """
+    try:
+        from ..social import sessions
+
+        result = sessions.run_tick(get_db())
+        created = result.get("welfare_prompts_created", 0)
+        if created:
+            log.info("[scheduler] Social tick created %d welfare prompts", created)
+    except Exception as exc:
+        log.error("[scheduler] Social tick failed: %s", exc)
+
+
 # ---------------------------------------------------------------------------
 # Scheduler lifecycle
 # ---------------------------------------------------------------------------
@@ -246,8 +323,29 @@ def start_scheduler() -> None:
         misfire_grace_time=3600,
     )
 
+    # Hourly at :15 UTC — verify-engine retention execution (TW-1507)
+    _scheduler.add_job(
+        _job_verify_retention,
+        CronTrigger(minute=15, timezone="UTC"),
+        id="verify_retention",
+        replace_existing=True,
+        misfire_grace_time=3600,
+    )
+
+    # Every minute — Twistor Social session tick (TW-1497)
+    _scheduler.add_job(
+        _job_social_tick,
+        IntervalTrigger(minutes=1),
+        id="social_tick",
+        replace_existing=True,
+        misfire_grace_time=60,
+    )
+
     _scheduler.start()
-    log.info("[scheduler] Started — 3 jobs registered (sync/brief/audit)")
+    log.info(
+        "[scheduler] Started — 5 jobs registered "
+        "(sync/brief/audit/verify-retention/social-tick)"
+    )
 
 
 def stop_scheduler() -> None:

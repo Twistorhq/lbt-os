@@ -6,11 +6,17 @@ TW-673 added the check-in loop routes (arrival, host confirm,
 encounter confirms, welfare, completion, reviews, review summary).
 TW-940 implemented reports and the Safety Desk Minimum (triage,
 sanctions, bans, appeals, evidence, disclosures) under /safety.
-Profiles still delegate to a service stub that answers an honest
-501 until its phase lands. A stub must never pretend to work.
+Profiles are implemented in the service layer (TW-1501): the
+member's own rsn_profiles row, read and upserted under the verified
+token subject.
 TW-941 adds the feed routes (posts, comments, reactions), the
 standing/rewards read, and report intake: a filed report lands in
 rsn_reports, the safety queue the TW-940 Safety Desk triages.
+TW-1496 adds the trusted-contact routes; the welfare escalation
+behind the welfare route now executes (case, frozen evidence,
+enqueued Notify) instead of only recording a claim shape.
+TW-1500 adds the block routes (POST / DELETE under /blocks): the
+writer for the rsn_blocks rows the read paths already enforce.
 
 Auth: Twistor Identity JWT (RS256), verified through the identity
 service exactly as Telemetry does. The member's user_id is the token
@@ -103,6 +109,28 @@ def upsert_my_profile(
     db: Client = Depends(get_db),
 ):
     return _call(service.upsert_my_profile, db, UUID(claims["sub"]), payload)
+
+
+@router.post("/blocks", status_code=201)
+@limiter.limit("60/minute")
+def block_member(
+    request: Request,
+    payload: models.BlockCreate,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    return _call(service.block_member, db, UUID(claims["sub"]), payload)
+
+
+@router.delete("/blocks/{blocked_id}")
+@limiter.limit("60/minute")
+def unblock_member(
+    request: Request,
+    blocked_id: UUID,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    return _call(service.unblock_member, db, UUID(claims["sub"]), blocked_id)
 
 
 @router.post("/groups", status_code=201)
@@ -399,6 +427,27 @@ def respond_welfare_check(
             status_code=422, detail="event_id in body must match the path"
         )
     return _call(service.respond_welfare_check, db, UUID(claims["sub"]), payload)
+
+
+@router.post("/me/trusted-contacts", status_code=201)
+@limiter.limit("60/minute")
+def add_trusted_contact(
+    request: Request,
+    payload: models.TrustedContactCreate,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    return _call(service.add_trusted_contact, db, UUID(claims["sub"]), payload)
+
+
+@router.get("/me/trusted-contacts")
+@limiter.limit("300/minute")
+def list_trusted_contacts(
+    request: Request,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    return _call(service.list_trusted_contacts, db, UUID(claims["sub"]))
 
 
 @router.post("/events/{event_id}/complete")
