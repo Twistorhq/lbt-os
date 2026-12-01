@@ -29,7 +29,7 @@ from fastapi.testclient import TestClient
 from test_identity_oauth import FakeDB
 
 from app.database import get_db
-from app.identity import saml
+from app.identity import saml, tokens
 from app.identity import service as identity_service
 
 STAFF = "TWISTOR_IDENTITY_STAFF_TOKEN"
@@ -95,6 +95,11 @@ def world(monkeypatch):
     app.include_router(saml.saml_router, prefix="/api/v1")
     app.dependency_overrides[get_db] = lambda: fakedb
     app.dependency_overrides[saml._require_org_admin] = _admin
+    # TW-1504 fix round: the domain endpoints carry their own admin
+    # dependency (keyed to SsoDomainIn); override it here too so these
+    # tests keep testing domain logic, not auth. The real chain is
+    # exercised by the real_admin_world tests at the bottom.
+    app.dependency_overrides[saml._require_domain_org_admin] = _admin
     FakeSamlAuth.errors = []
     FakeSamlAuth.nameid = "prof@test.edu"
     FakeSamlAuth.attributes = {"email": ["prof@test.edu"]}
@@ -327,3 +332,107 @@ def test_domain_challenge_requires_a_claimed_domain(world):
         json={"org_id": "org-1", "domain": "unclaimed.example"},
     )
     assert r.status_code == 400, r.text
+
+
+# ---------------------------------------------------------------------------
+# Regression (Rosa gate FAIL on facadc5): the domain endpoints must work
+# through the REAL admin dependency chain. On facadc5 the domain routes
+# depended on _require_org_admin, which declares body: SsoConfigIn, so
+# FastAPI demanded the IdP fields in the same body as {org_id, domain}
+# and challenge/verify answered 422 for every real request — no org
+# could ever populate verified_domains through the API. Every test
+# above overrides the admin dependency, so the suite could not see it.
+# The tests below override NOTHING about admin auth: a real access
+# token is minted with the service keypair and membership rows are
+# seeded, so the genuine dependency chain runs end to end. Only the
+# DNS TXT read is stubbed, at the existing _txt_records seam.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def real_admin_world():
+    """App + FakeDB with NO admin-dependency override."""
+    fakedb = FakeDB()
+    app = FastAPI()
+    app.include_router(saml.saml_router, prefix="/api/v1")
+    app.dependency_overrides[get_db] = lambda: fakedb
+
+    def _bearer(user_id, org_id="org-1", role="owner"):
+        token = tokens.mint_access_token(
+            identity_service.get_keypair(),
+            user_id=user_id,
+            org_id=org_id,
+            role=role,
+        )
+        return {"Authorization": f"Bearer {token}"}
+
+    owner = (
+        fakedb.table("idn_users").insert({"email": "owner@test.edu"}).execute().data[0]
+    )
+    fakedb.table("idn_org_memberships").insert(
+        {"user_id": owner["id"], "org_id": "org-1", "role": "owner"}
+    ).execute()
+    return TestClient(app, raise_server_exceptions=False), fakedb, _bearer, owner
+
+
+def test_domain_challenge_and_verify_through_real_admin_dependency(
+    real_admin_world, monkeypatch
+):
+    tc, fakedb, bearer, owner = real_admin_world
+    _seed_config(fakedb, "org-1", domains=["test.edu"], verified_domains=[])
+    headers = bearer(owner["id"])
+
+    r = tc.post(
+        "/api/v1/identity/sso/config/domains/challenge",
+        json={"org_id": "org-1", "domain": "test.edu"},
+        headers=headers,
+    )
+    assert r.status_code == 200, r.text
+    token = r.json()["txt_value"]
+    assert token.startswith("twistor-sso-domain-verification=")
+
+    monkeypatch.setattr(saml, "_txt_records", lambda domain: ["other", token])
+    r = tc.post(
+        "/api/v1/identity/sso/config/domains/verify",
+        json={"org_id": "org-1", "domain": "test.edu"},
+        headers=headers,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["verified"] is True
+    row = fakedb.tables["idn_sso_configs"][0]
+    assert row["verified_domains"] == ["test.edu"]
+
+
+def test_domain_challenge_through_real_dependency_rejects_plain_member(
+    real_admin_world,
+):
+    tc, fakedb, bearer, _owner = real_admin_world
+    _seed_config(fakedb, "org-1", domains=["test.edu"], verified_domains=[])
+    member = (
+        fakedb.table("idn_users").insert({"email": "member@test.edu"}).execute().data[0]
+    )
+    fakedb.table("idn_org_memberships").insert(
+        {"user_id": member["id"], "org_id": "org-1", "role": "member"}
+    ).execute()
+    r = tc.post(
+        "/api/v1/identity/sso/config/domains/challenge",
+        json={"org_id": "org-1", "domain": "test.edu"},
+        headers=bearer(member["id"], role="member"),
+    )
+    assert r.status_code == 403, r.text
+    row = fakedb.tables["idn_sso_configs"][0]
+    assert not row.get("domain_challenges")
+
+
+def test_domain_challenge_through_real_dependency_rejects_missing_token(
+    real_admin_world,
+):
+    tc, fakedb, _bearer, _owner = real_admin_world
+    _seed_config(fakedb, "org-1", domains=["test.edu"], verified_domains=[])
+    r = tc.post(
+        "/api/v1/identity/sso/config/domains/challenge",
+        json={"org_id": "org-1", "domain": "test.edu"},
+    )
+    assert r.status_code == 401, r.text
+    row = fakedb.tables["idn_sso_configs"][0]
+    assert not row.get("domain_challenges")

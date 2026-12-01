@@ -21,7 +21,6 @@ from fastapi.responses import RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from onelogin.saml2.auth import OneLogin_Saml2_Auth
 from pydantic import BaseModel, Field
-
 from supabase import Client
 
 from ..config import settings
@@ -113,11 +112,19 @@ class SsoConfigIn(BaseModel):
     domains: list[str] = Field(default_factory=list)
 
 
-def _require_org_admin(
-    body: SsoConfigIn,
-    creds: HTTPAuthorizationCredentials = Depends(bearer),
-    db: Client = Depends(get_db),
+class SsoDomainIn(BaseModel):
+    org_id: str
+    domain: str
+
+
+def _org_admin_claims(
+    org_id: str,
+    creds: HTTPAuthorizationCredentials | None,
+    db: Client,
 ) -> dict:
+    """The org-admin gate shared by every SSO config endpoint: the
+    bearer token must verify, and its subject must be an owner or
+    admin of the org named by the request body."""
     if not creds:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="missing bearer token"
@@ -132,7 +139,7 @@ def _require_org_admin(
         db.table("idn_org_memberships")
         .select("role")
         .eq("user_id", claims["sub"])
-        .eq("org_id", body.org_id)
+        .eq("org_id", org_id)
         .limit(1)
         .execute()
     ).data
@@ -141,6 +148,28 @@ def _require_org_admin(
             status_code=status.HTTP_403_FORBIDDEN, detail="org admin required"
         )
     return claims
+
+
+def _require_org_admin(
+    body: SsoConfigIn,
+    creds: HTTPAuthorizationCredentials = Depends(bearer),
+    db: Client = Depends(get_db),
+) -> dict:
+    return _org_admin_claims(body.org_id, creds, db)
+
+
+def _require_domain_org_admin(
+    body: SsoDomainIn,
+    creds: HTTPAuthorizationCredentials = Depends(bearer),
+    db: Client = Depends(get_db),
+) -> dict:
+    """Same gate as _require_org_admin, keyed to the domain body
+    shape. TW-1504 fix round (Rosa gate FAIL on facadc5): the domain
+    endpoints originally depended on _require_org_admin, whose
+    SsoConfigIn body made FastAPI demand the IdP fields alongside
+    {org_id, domain} — challenge/verify answered 422 for every real
+    request, so verified_domains could never be populated."""
+    return _org_admin_claims(body.org_id, creds, db)
 
 
 @saml_router.post("/sso/config")
@@ -275,17 +304,12 @@ def _txt_records(domain: str) -> list[str]:
     return records
 
 
-class SsoDomainIn(BaseModel):
-    org_id: str
-    domain: str
-
-
 @saml_router.post("/sso/config/domains/challenge")
 @limiter.limit("10/hour")  # B2
 def sso_domain_challenge(
     request: Request,
     body: SsoDomainIn,
-    claims: dict = Depends(_require_org_admin),
+    claims: dict = Depends(_require_domain_org_admin),
     db: Client = Depends(get_db),
 ):
     """Issue a DNS TXT challenge for one of the org's CLAIMED domains.
@@ -316,7 +340,7 @@ def sso_domain_challenge(
 def sso_domain_verify(
     request: Request,
     body: SsoDomainIn,
-    claims: dict = Depends(_require_org_admin),
+    claims: dict = Depends(_require_domain_org_admin),
     db: Client = Depends(get_db),
 ):
     """Check the TXT challenge; on a match the domain joins the org's
