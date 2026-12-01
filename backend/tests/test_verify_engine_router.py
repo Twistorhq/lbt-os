@@ -280,9 +280,7 @@ class TestSessionCreateRefs:
         # from the connection and keyed-hashed by the service.
         # The caller-supplied network_ref above ("net-hash-1") is
         # ignored: no attempt is recorded under it.
-        network_keys = {
-            a.key for a in pipeline.store.attempts if a.kind == "network"
-        }
+        network_keys = {a.key for a in pipeline.store.attempts if a.kind == "network"}
         assert network_keys == {pipeline.network_ref_for("testclient")}
 
 
@@ -324,9 +322,7 @@ class TestRealDependencyAcrossRequests:
         app.include_router(verify_router.router, prefix="/api/v1")
         app.dependency_overrides[get_db] = lambda: MagicMock()
         app.dependency_overrides[verify_router.get_pipeline] = factory
-        app.dependency_overrides[verify_router._verified_claims] = lambda: {
-            "sub": USER
-        }
+        app.dependency_overrides[verify_router._verified_claims] = lambda: {"sub": USER}
 
         grant_consent(store, USER, "passport")
         client = TestClient(app, raise_server_exceptions=False)
