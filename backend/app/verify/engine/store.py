@@ -75,6 +75,8 @@ class VerifyStore(Protocol):
 
     def get_age_attestation(self, anchor_hash: str) -> dict | None: ...
 
+    def supersede_age_attestation(self, anchor_hash: str, at) -> None: ...
+
     def set_verification_state(self, user_id: str, **fields) -> None: ...
 
     def get_verification_state(self, user_id: str) -> dict | None: ...
@@ -217,6 +219,11 @@ class InMemoryVerifyStore:
             if row["identity_anchor_hash"] == anchor_hash:
                 return row
         return None
+
+    def supersede_age_attestation(self, anchor_hash, at):
+        row = self.get_age_attestation(anchor_hash)
+        if row is not None:
+            row["superseded_at"] = at
 
     def set_verification_state(self, user_id, **fields):
         row = self.verification_states.setdefault(
@@ -420,6 +427,17 @@ class SupabaseVerifyStore:
             .execute()
         )
         return found.data[0] if found.data else None
+
+    def supersede_age_attestation(self, anchor_hash, at):
+        # TW-1506 (finding V6, withdrawal half): consumers read the
+        # attestation only while superseded_at IS NULL, so stamping
+        # it is what actually retires the member's age band.
+        (
+            self._db.table("vfy_age_attestations")
+            .update({"superseded_at": at})
+            .eq("identity_anchor_hash", anchor_hash)
+            .execute()
+        )
 
     def set_verification_state(self, user_id, **fields):
         anchor_hash = fields.pop("identity_anchor_hash", None)

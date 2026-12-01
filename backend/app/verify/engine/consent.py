@@ -7,11 +7,12 @@ of the text shown. vfy_consents is that record. This module is the
 only writer: grant, require (the capture gate), and withdraw.
 
 Withdrawal is effective immediately for standing: the consent is
-revoked, the member's tier drops back to the ghost town, and a
-destruction action for every live template is recorded into the
-TW-650 retention state machine (trigger verification_revocation,
-due immediately). The retention job executes the tombstoning; the
-engine never hard-deletes a biometric row.
+revoked, the member's tier drops back to the ghost town, the age
+attestation is superseded (TW-1506), and a destruction action for
+every live template is recorded into the TW-650 retention state
+machine (trigger verification_revocation, due immediately). The
+retention job executes the tombstoning; the engine never
+hard-deletes a biometric row.
 """
 
 from __future__ import annotations
@@ -98,9 +99,23 @@ def withdraw_consent(store: VerifyStore, user_id: str, *, at: datetime) -> dict:
         scheduled += 1
 
     state = store.get_verification_state(user_id)
-    if state and state["current_tier"] > 0:
-        store.set_verification_state(
-            user_id, status="revoked", current_tier=0, dropped_at=at
-        )
+    # TW-1506 (finding V6, withdrawal half): withdrawal must also
+    # supersede the age attestation. Consumers (Social) read the
+    # attestation only while superseded_at IS NULL, so without this
+    # a withdrawn member's age band keeps being served.
+    attestation_superseded = False
+    if state:
+        anchor = state.get("identity_anchor_hash")
+        if anchor:
+            store.supersede_age_attestation(anchor, at)
+            attestation_superseded = True
+        if state["current_tier"] > 0:
+            store.set_verification_state(
+                user_id, status="revoked", current_tier=0, dropped_at=at
+            )
 
-    return {"consents_revoked": revoked, "destructions_scheduled": scheduled}
+    return {
+        "consents_revoked": revoked,
+        "destructions_scheduled": scheduled,
+        "attestation_superseded": attestation_superseded,
+    }

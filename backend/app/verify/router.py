@@ -18,6 +18,10 @@ The boundary every consumer (Twistor Identity first) talks to:
   no extracted fields, no scores beyond the band.
 - POST /verify/anchors/lookup: service-to-service; answers whether
   an identity anchor exists and whether it is banned. Booleans.
+- GET /verify/consent/policy, POST /verify/consent, POST
+  /verify/consent/withdraw (TW-1506): the consent moment itself.
+  These ride the store, not the pipeline, so they work while
+  capture is off — withdrawal is a right, not a capture feature.
 
 Auth is the Twistor Identity JWT, verified exactly as the Social
 router verifies it; the member's user_id is the token subject and
@@ -114,6 +118,85 @@ def get_pipeline(db: Client = Depends(get_db)):
         # exists); see engine/adapters.secondary_port.
         secondary_port=secondary_port(),
     )
+
+
+def get_store(db: Client = Depends(get_db)):
+    """The verify store on its own (overridable in tests).
+
+    TW-1506: consent routes ride this, never get_pipeline — the
+    pipeline builder refuses with 403 while capture is off, but
+    granting and especially WITHDRAWING consent are legal acts that
+    must work in exactly that state.
+    """
+    from .engine.store import SupabaseVerifyStore
+
+    return SupabaseVerifyStore(db)
+
+
+class ConsentGrant(BaseModel):
+    document_type: str
+
+
+@router.get("/consent/policy")
+@limiter.limit("60/minute")
+def consent_policy(
+    request: Request,
+    claims: dict = Depends(_verified_claims),
+):
+    """The versioned consent instrument, presented before the grant
+    moment (TW-654 D1: consent is a standalone moment against the
+    version of the text shown)."""
+    from .engine.config import (
+        CONSENT_POLICY_TEXT,
+        CONSENT_POLICY_VERSION,
+        RETENTION_SCHEDULE_TEXT,
+        RETENTION_SCHEDULE_VERSION,
+    )
+
+    return {
+        "policy_version": CONSENT_POLICY_VERSION,
+        "policy_text": CONSENT_POLICY_TEXT,
+        "retention_schedule_version": RETENTION_SCHEDULE_VERSION,
+        "retention_schedule_text": RETENTION_SCHEDULE_TEXT,
+    }
+
+
+@router.post("/consent")
+@limiter.limit("10/hour")
+def grant_consent_route(
+    request: Request,
+    body: ConsentGrant,
+    claims: dict = Depends(_verified_claims),
+    store=Depends(get_store),
+):
+    """Record the member's affirmative consent act. The user id is
+    the token subject, never a body field."""
+    from .engine.consent import grant_consent
+
+    row = grant_consent(store, claims["sub"], body.document_type)
+    return {
+        "granted": True,
+        "consent_type": row["consent_type"],
+        "policy_version": row["policy_version"],
+        "retention_schedule_version": row["retention_schedule_version"],
+    }
+
+
+@router.post("/consent/withdraw")
+@limiter.limit("10/hour")
+def withdraw_consent_route(
+    request: Request,
+    claims: dict = Depends(_verified_claims),
+    store=Depends(get_store),
+):
+    """Exercise the BIPA withdrawal: consents revoked, standing
+    dropped, templates scheduled for destruction, and the age
+    attestation superseded (all inside engine withdraw_consent)."""
+    from datetime import datetime, timezone
+
+    from .engine.consent import withdraw_consent
+
+    return withdraw_consent(store, claims["sub"], at=datetime.now(timezone.utc))
 
 
 class SessionCreate(BaseModel):
