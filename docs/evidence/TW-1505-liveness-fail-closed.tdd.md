@@ -214,3 +214,45 @@ GREEN diff stays functional).
 - No live model ran in this sandbox; MediaPipe derivation is
   proven at the port seam with the repo's test doubles, the same
   proof level as the review itself.
+
+## 6. Rebase addendum (2026-12-01, TW-1545 merge train)
+
+The founder's Dec 1 merge word (TW-1545) merged 15 of 18 Phase 1
+branches; this branch and TW-1508 held on conflicts and were
+rebased instead. This branch was rebased onto `origin/main`
+320cd6f (which by then carried TW-1510). New commits: RED
+`e1cc99e`, GREEN `a0ea050`, format-only `de0fc36`, evidence
+`57f3339`, post-resolution format-only `9af0e18`. New tip:
+`9af0e18`. The original report above describes the work as built
+on e31a923 and is unchanged.
+
+Conflicts, all resolved keeping both sides' substance:
+
+- `verdict.py` module docstring: both branches rewrote the same
+  combiner paragraph. Merged wording keeps TW-1510's review
+  reasons (an unreadable expiry; an identity whose anchor fields
+  could not be read) and this branch's widened phrase (a weak or
+  missing passive liveness score).
+- `test_verify_engine_core.py`: TW-1510's two combiner tests
+  and this branch's missing-passive test all kept. Union count
+  verified: 51 (main) + 52 (branch) - 49 (base) = 54 test
+  functions.
+- `test_verify_engine_pipeline.py`: TW-1510's
+  TestUnreadableFieldsRouteToReview and this branch's
+  TestServerSideLandmarks both kept in full. One trap handled:
+  the merge had folded the final two asserts of TW-1510's last
+  test into a shared suffix; they were restored to that test so
+  no assertion was lost. Union count verified: 32 + 32 - 30 =
+  34 test functions.
+
+Fresh results on the rebased branch (2026-12-01): verify +
+identity selection `pytest tests/ -k 'verify or identity'`:
+**410 passed, 0 failed**; the two conflicted test files alone:
+88 passed. `ruff check` and `ruff format --check` clean on all
+9 touched .py files (one extra blank line from the conflict
+resolution removed in `9af0e18`).
+
+The section 5 note about the issued set living in the
+pipeline's in-memory context is now addressed by TW-1508,
+stacked on top of this branch; its evidence file carries the
+composed-state results.
