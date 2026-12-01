@@ -9,8 +9,10 @@ ordered, explicit, and testable:
 - Review: everything ambiguous. Tamper signals, a failed MRZ check,
   a mid-band face score, a duplicate hit, a velocity trip, a failed
   active challenge, a weak passive liveness score, a high
-  AI-generated-face score, an unreadable document. A low-confidence
-  automated pass is a failed design, not a passed user.
+  AI-generated-face score, an unreadable document, an unreadable
+  expiry, an identity whose anchor fields could not be read. A
+  low-confidence automated pass is a failed design, not a passed
+  user.
 - Pass: nothing above fired. Confidence is high only when the match
   is strong and liveness is clean; a pass near the threshold is a
   medium-confidence pass, recorded as such.
@@ -49,6 +51,13 @@ class VerdictInputs:
     # is the stage's verdict string, None when not required.
     secondary_required: bool = False
     secondary_status: str | None = None
+    # TW-1510 (finding V7): fields no source could read. An
+    # unreadable expiry is not "not expired", and an identity
+    # whose anchor fields are incomplete never had its ban and
+    # duplicate checks run. Both route to review explicitly;
+    # neither may ride a pass.
+    expiry_unreadable: bool = False
+    identity_unverifiable: bool = False
 
 
 @dataclass(frozen=True)
@@ -82,6 +91,17 @@ def decide(inputs: VerdictInputs, config: EngineConfig) -> Verdict:
         # must be impossible by construction, not by the persist
         # path happening to crash later.
         review.append("dob_unreadable")
+    if inputs.expiry_unreadable:
+        # TW-1510: no source read an expiry, so "not expired"
+        # was never established. Same doctrine as dob_unreadable:
+        # the stop lives here, not in a database constraint.
+        review.append("document_expiry_unreadable")
+    if inputs.identity_unverifiable:
+        # TW-1510: the identity anchor could not be built, so
+        # the ban and duplicate checks never ran. A pass must
+        # not depend on the persist path crashing on the NOT
+        # NULL anchor column to be stopped.
+        review.append("identity_unverifiable")
     if inputs.mrz_valid is False:
         review.append("mrz_check_failed")
     if inputs.tamper_signals:

@@ -530,6 +530,13 @@ class VerificationPipeline:
                 mrz_valid=payload["mrz_valid"],
                 tamper_signals=list(payload["tamper_signals"]),
                 document_expired=expired,
+                # TW-1510 (finding V7): a missing expiry is not a
+                # future expiry, and a missing anchor means the
+                # ban and duplicate checks never ran. The combiner
+                # routes both to review; a pass never depends on
+                # the persist path crashing to be stopped.
+                expiry_unreadable=not payload.get("expiry"),
+                identity_unverifiable=anchor is None,
                 dob_band=band,
                 face_band=face_band,
                 face_similarity=similarity,
