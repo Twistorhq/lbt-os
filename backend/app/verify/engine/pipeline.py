@@ -138,10 +138,15 @@ class VerificationPipeline:
         self.rng = rng or random.Random()
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self._engine_version_id: str | None = None
-        # Process-local session working state: device/network refs
-        # for velocity, staging refs awaiting destruction, the
-        # issued liveness challenges. None of it is a record; the
-        # durable trail is the vfy_ rows and signals.
+        # Process-local session working state: only the document
+        # staging ref awaiting destruction remains here, and it
+        # has a durable fallback on the document row itself
+        # (image_staging_ref). The issued liveness challenges and
+        # the device/network velocity references moved onto the
+        # vfy_sessions row in TW-1508: the production router
+        # builds a new pipeline per request, so anything a later
+        # request needs must live in the store, not in an
+        # instance.
         self._context: dict[str, dict] = {}
 
     # ------------------------------------------------------------ sessions
@@ -181,13 +186,28 @@ class VerificationPipeline:
             tier_requested=tier_requested,
             engine_version_id=self._version_id(),
         )
-        self._context[row["id"]] = {
-            "device_ref": device_ref,
-            "network_ref": network_ref,
-        }
+        # TW-1508: the velocity references persist on the session
+        # row at creation. The selfie step may run on a different
+        # pipeline instance (one is built per request), and the
+        # references must be there when it does.
+        if device_ref is not None or network_ref is not None:
+            self.store.update_session(
+                row["id"], device_ref=device_ref, network_ref=network_ref
+            )
         return SessionView(
             id=row["id"], status=row["status"], document_type=document_type
         )
+
+    def network_ref_for(self, host: str) -> str:
+        """The velocity network reference for a connection host.
+
+        Derived server-side from the connection (TW-1508) and
+        keyed-hashed here, so the router never handles a raw
+        network identifier beyond the connection itself and no
+        caller can choose the reference it is velocity-checked
+        under.
+        """
+        return self.hasher.network_hash(host)
 
     def _session(self, session_id: str, user_id: str | None = None) -> dict:
         row = self.store.get_session(session_id)
@@ -337,7 +357,11 @@ class VerificationPipeline:
                 "liveness begins after the document stage"
             )
         challenges = generate_challenges(self.rng, self.config.liveness_challenge_count)
-        self._context.setdefault(session_id, {})["challenges"] = challenges
+        # TW-1508: the issued set persists on the session row.
+        # The selfie step reads exactly this set back, whichever
+        # pipeline instance serves it; a set held only in this
+        # instance's memory would be gone by then.
+        self.store.update_session(session_id, liveness_challenges=challenges)
         return challenges
 
     # ------------------------------------------------------- stage 3 and 5
@@ -357,9 +381,13 @@ class VerificationPipeline:
         now = self.clock()
         today = now.date()
         context = self._context.setdefault(session_id, {})
-        challenges = context.get("challenges") or generate_challenges(
-            self.rng, self.config.liveness_challenge_count
-        )
+        # TW-1508: the challenges scored here are the ones
+        # begin_liveness issued and persisted on the session row,
+        # never a fresh set invented at this step (the V5 bug: the
+        # client was scored against challenges it never saw). No
+        # persisted set means liveness was never begun, and the
+        # stage fails closed with an empty result set.
+        challenges = session.get("liveness_challenges") or []
 
         document = self.store.get_document_for_session(session_id)
         payload = json.loads(
@@ -446,7 +474,10 @@ class VerificationPipeline:
             passive = None
 
         challenge_results = evaluate_challenges_in_order(challenges, frames)
-        active_ok = all(challenge_results.values())
+        # An empty result set means no challenges were issued for
+        # this session (TW-1508): that is a failed liveness, not a
+        # vacuous pass.
+        active_ok = bool(challenge_results) and all(challenge_results.values())
 
         portrait = (
             tuple(payload["portrait_embedding"])
@@ -509,19 +540,24 @@ class VerificationPipeline:
             self.store.record_attempt(
                 session_id, AttemptRecord("document", doc_key, now)
             )
-        if context.get("device_ref"):
+        # TW-1508: the velocity references are read from the
+        # session row, where start_session persisted them, so
+        # they are present whichever instance runs this stage.
+        device_ref = session.get("device_ref")
+        network_ref = session.get("network_ref")
+        if device_ref:
             self.store.record_attempt(
-                session_id, AttemptRecord("device", context["device_ref"], now)
+                session_id, AttemptRecord("device", device_ref, now)
             )
-        if context.get("network_ref"):
+        if network_ref:
             self.store.record_attempt(
-                session_id, AttemptRecord("network", context["network_ref"], now)
+                session_id, AttemptRecord("network", network_ref, now)
             )
         exceeded = check_velocity(
             self.store.list_attempts(),
             document_key=doc_key,
-            device_key=context.get("device_ref"),
-            network_key=context.get("network_ref"),
+            device_key=device_ref,
+            network_key=network_ref,
             now=now,
             config=self.config,
         )
