@@ -433,9 +433,7 @@ class TestLiveness:
         assert evaluate_challenges_in_order(["turn_left"], [[], left]) == {
             "turn_left": True
         }
-        assert evaluate_challenges_in_order(["turn_left"], [[]]) == {
-            "turn_left": False
-        }
+        assert evaluate_challenges_in_order(["turn_left"], [[]]) == {"turn_left": False}
         assert evaluate_challenges_in_order(["blink"], []) == {"blink": False}
 
 

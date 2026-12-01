@@ -729,9 +729,7 @@ class TestServerSideLandmarks:
         # the derived landmarks never move.
         pipe = _pipeline()
         session, _challenges = self._session_at_selfie(pipe)
-        verdict = pipe.submit_selfie(
-            session.id, "u-ama", AMA_SELFIE, [BURST_FRONT] * 6
-        )
+        verdict = pipe.submit_selfie(session.id, "u-ama", AMA_SELFIE, [BURST_FRONT] * 6)
         assert verdict.status == "review"
         assert pipe.store.verification_states == {}
 

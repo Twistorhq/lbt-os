@@ -305,9 +305,7 @@ class TestModelPathGate:
 
     def _capture_on_env(self, monkeypatch):
         monkeypatch.setenv("VFY_PRODUCTION_CAPTURE_ENABLED", "1")
-        monkeypatch.setenv(
-            "VFY_TEMPLATE_KEY_B64", _b64(bytes(range(32)))
-        )
+        monkeypatch.setenv("VFY_TEMPLATE_KEY_B64", _b64(bytes(range(32))))
         monkeypatch.setenv("VFY_HMAC_KEY", "tw1505-router-test-key")
 
     def test_missing_model_paths_names_every_unset_path(self):
