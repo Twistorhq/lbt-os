@@ -14,6 +14,8 @@ rsn_reports, the safety queue the TW-940 Safety Desk triages.
 TW-1496 adds the trusted-contact routes; the welfare escalation
 behind the welfare route now executes (case, frozen evidence,
 enqueued Notify) instead of only recording a claim shape.
+TW-1500 adds the block routes (POST / DELETE under /blocks): the
+writer for the rsn_blocks rows the read paths already enforce.
 
 Auth: Twistor Identity JWT (RS256), verified through the identity
 service exactly as Telemetry does. The member's user_id is the token
@@ -106,6 +108,28 @@ def upsert_my_profile(
     db: Client = Depends(get_db),
 ):
     return _call(service.upsert_my_profile, db, UUID(claims["sub"]), payload)
+
+
+@router.post("/blocks", status_code=201)
+@limiter.limit("60/minute")
+def block_member(
+    request: Request,
+    payload: models.BlockCreate,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    return _call(service.block_member, db, UUID(claims["sub"]), payload)
+
+
+@router.delete("/blocks/{blocked_id}")
+@limiter.limit("60/minute")
+def unblock_member(
+    request: Request,
+    blocked_id: UUID,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    return _call(service.unblock_member, db, UUID(claims["sub"]), blocked_id)
 
 
 @router.post("/groups", status_code=201)
