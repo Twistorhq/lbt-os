@@ -138,9 +138,7 @@ def _confirm(db, confirmer, event, subject, *, met=True, matched=True):
 
 
 class TestRsvpSurfacing:
-    def test_rsvp_to_blocked_pairs_own_event_refused_both_directions(
-        self, db, group
-    ):
+    def test_rsvp_to_blocked_pairs_own_event_refused_both_directions(self, db, group):
         ana = _member(db, group, standing="regular")
         beto = _member(db, group, standing="regular")
         ana_event = make_event(db, ana, group, title="Ana's hike")
@@ -176,8 +174,9 @@ class TestRsvpSurfacing:
         with pytest.raises(service.ConflictError):
             rsvp(db, beto, other_event, plus_one_of_rsvp_id=ana_rsvp["id"])
         assert [
-            r for r in db.rows("rsn_rsvps") if r["user_id"] == beto
-            and r["event_id"] == other_event["id"]
+            r
+            for r in db.rows("rsn_rsvps")
+            if r["user_id"] == beto and r["event_id"] == other_event["id"]
         ] == []
         # Unblock restores anchoring going forward.
         _unblock(db, ana, beto)
@@ -330,9 +329,7 @@ class TestRevealRefusal:
 
 
 class TestThirdPartiesAndPrivacy:
-    def test_third_party_surfaces_unaffected_by_pair_block(
-        self, db, host, group
-    ):
+    def test_third_party_surfaces_unaffected_by_pair_block(self, db, host, group):
         event = make_event(db, host, group)
         set_location(db, host, event)
         ana = _member(db, group)
@@ -363,7 +360,5 @@ class TestThirdPartiesAndPrivacy:
         # notification row and no trust event for either member.
         assert db.rows("rsn_notifications") == []
         assert [
-            r
-            for r in db.rows("rsn_trust_events")
-            if r["user_id"] in (ana, beto)
+            r for r in db.rows("rsn_trust_events") if r["user_id"] in (ana, beto)
         ] == []

@@ -454,9 +454,17 @@ def _member_count_band(count: int) -> str:
 # enforcement was dead code. Blocking is mutual invisibility
 # (Section 4): _blocked_between checks both directions, so one row
 # hides each member from the other everywhere it is enforced.
-# Attendee-versus-attendee effects (what a block between two guests
-# of the same event does to RSVPs, check-in confirms, and reveals)
-# are the founder's open Q3 and are NOT built here.
+# Attendee-versus-attendee effects are the founder's Q3, ruled
+# Dec 1, 2026 and built in the Q3 extension: a block between two
+# guests of the same event also binds on RSVPs (the plus-one anchor
+# and the couple paired write are refused across a block in
+# request_rsvp; the host direction already follows from event
+# invisibility), on check-in visibility (the encounter confirm, the
+# only attendee-to-attendee read of a check-in, refuses across a
+# block), and on location reveals (refused in both directions
+# through _can_view_event). Existing RSVPs stand when a block
+# lands: a block never cancels (cancelling is the TW-1498
+# restriction path), and no refusal names the block as its reason.
 # ---------------------------------------------------------------------------
 
 
@@ -1532,6 +1540,14 @@ def request_rsvp(db, user_id: UUID, payload: models.RsvpCreate, *, now=None) -> 
             anchor is None
             or anchor["event_id"] != event["id"]
             or anchor["user_id"] == ctx.user_id
+            # TW-1500 Q3: an anchor across a block is an unusable
+            # anchor, refused with this same generic error. Anchoring
+            # links the requester's RSVP to the other member's row,
+            # which surfaces the pair to each other; the refusal must
+            # not say a block caused it (block privacy), so it is
+            # indistinguishable from any other unusable anchor and
+            # the member can still RSVP plainly.
+            or _blocked_between(db, ctx.user_id, anchor["user_id"])
         ):
             raise ConflictError(
                 "plus_one_of_rsvp_id must name another member's RSVP on this event"
@@ -1570,6 +1586,16 @@ def request_rsvp(db, user_id: UUID, payload: models.RsvpCreate, *, now=None) -> 
         # the trust band AND the Safety Desk restriction flag
         # (TW-940 fix round 1, Rosa nit).
         raise ForbiddenError("couple partner is in the restricted safety band")
+    if _blocked_between(db, ctx.user_id, partner_id):
+        # TW-1500 Q3: a block between the partners themselves refuses
+        # the paired write. A couple RSVP creates a row FOR the
+        # partner and links the two rows, the most explicit
+        # two-member surface in the product, so it cannot cross a
+        # block in either direction. The refusal names no reason:
+        # neither partner may learn from it that a block caused it
+        # (block privacy). Like every couple gate it fires before
+        # either row exists, so the refusal is atomic.
+        raise ForbiddenError("couple partner is not available for a paired RSVP")
     partner_existing = _fetch_one(
         db, "rsn_rsvps", event_id=event["id"], user_id=partner_id
     )
