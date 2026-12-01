@@ -628,3 +628,51 @@ class TestStagingLifecycle:
         staging._put_at[ref] -= (pipe.config.staging_ttl_hours + 1) * 3600
         assert pipe.sweep_staging() == [ref]
         assert staging.refs() == []
+
+
+# ------------------------------------------------- unreadable fields (TW-1510)
+
+
+class NoExpiryOcr:
+    """A legible license with no expiry date anywhere on it."""
+
+    def extract_text(self, image_ref: str):
+        return ["AMA SERWAA", "D1234567", "27 JUL 1990"]
+
+
+class NoNameOcr:
+    """A legible license whose holder name no reader can recover."""
+
+    def extract_text(self, image_ref: str):
+        return ["D1234567", "27 JUL 1990", "31 DEC 2030"]
+
+
+class TestUnreadableFieldsRouteToReview:
+    """TW-1510 (finding V7): an unreadable expiry counted as not
+    expired, and an unreadable name silently skipped the anchor,
+    ban and duplicate checks. Both now route to REVIEW in the
+    verdict combiner; neither reaches a pass, and neither depends
+    on the persist path crashing on a NOT NULL column."""
+
+    def _run_license(self, pipe: VerificationPipeline):
+        grant_consent(pipe.store, "u-ama", "drivers_license")
+        session = pipe.start_session("u-ama", "drivers_license")
+        pipe.submit_document(session.id, "u-ama", AMA_DOC)
+        challenges = pipe.begin_liveness(session.id, "u-ama")
+        return pipe.submit_selfie(
+            session.id, "u-ama", AMA_SELFIE, _frames_for(challenges)
+        )
+
+    def test_unreadable_expiry_reviews_instead_of_passing(self):
+        pipe = _pipeline(ports=_ports(ocr=NoExpiryOcr()))
+        verdict = self._run_license(pipe)
+        assert verdict.status == "review"
+        # The review came from the combiner, so nothing was
+        # persisted as a verified pass.
+        assert pipe.store.verification_states == {}
+
+    def test_unreadable_name_reviews_instead_of_passing(self):
+        pipe = _pipeline(ports=_ports(ocr=NoNameOcr()))
+        verdict = self._run_license(pipe)
+        assert verdict.status == "review"
+        assert pipe.store.verification_states == {}
