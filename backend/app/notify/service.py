@@ -259,6 +259,11 @@ def send(
             message["cost_actual_cents"],
         )
     message["id"] = message_id
+    # TW-1475: surface the provider's message id on the returned
+    # record so callers (Trades SMS) can hand back the full receipt.
+    # In-memory only — ntf_messages has no such column; the attempt
+    # trail remains the stored record.
+    message["provider_message_id"] = result.provider_message_id
     return message
 
 
