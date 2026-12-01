@@ -1695,6 +1695,19 @@ def reveal_event_location(db, user_id: UUID, event_id: UUID, *, now=None) -> dic
     )
     if starts is None or now < starts - window or (ends is not None and now > ends):
         raise ForbiddenError("location is not available")
+    viewer_profile = _fetch_one(db, "rsn_profiles", user_id=ctx.user_id)
+    if (
+        viewer_profile is None
+        or not str(viewer_profile.get("display_name") or "").strip()
+    ):
+        # TW-1501 (Phase 1 finding X6): the payload below carries the
+        # viewer's display name as the Section 8 watermark. A viewer
+        # with no profile has no name to watermark with; refuse rather
+        # than let the watermark silently disappear. This binds every
+        # viewer, the host included: the first build gated only the
+        # non-host path, and Rosa's gate probe showed a host revealing
+        # their own event still shipped watermark_display_name as None.
+        raise ForbiddenError("location is not available")
     if ctx.user_id != event["host_user_id"]:
         if not ctx.can_write or ctx.band_rank == 0:
             raise ForbiddenError("location is not available")
@@ -1715,16 +1728,6 @@ def reveal_event_location(db, user_id: UUID, event_id: UUID, *, now=None) -> dic
         if event["venue_type"] == "home" and not (host_decided or close_friend):
             # A home address reaches only the host's close friends
             # and host-approved confirmed guests (TW-660 brief).
-            raise ForbiddenError("location is not available")
-        viewer_profile = _fetch_one(db, "rsn_profiles", user_id=ctx.user_id)
-        if (
-            viewer_profile is None
-            or not str(viewer_profile.get("display_name") or "").strip()
-        ):
-            # TW-1501 (Phase 1 finding X6): the payload below carries
-            # the viewer's display name as the Section 8 watermark.
-            # A viewer with no profile has no name to watermark with;
-            # refuse rather than let the watermark silently disappear.
             raise ForbiddenError("location is not available")
     location = _event_location_row(db, event["id"])
     if location is None:
