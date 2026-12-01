@@ -173,3 +173,49 @@ functional).
   the set is scored), but Rosa should expect it at merge time.
 - The door service keeps its own transaction state and does not
   use vfy_sessions; it is untouched by this change.
+
+## 5. Rebase addendum (2026-12-01, TW-1545 merge train)
+
+The founder's Dec 1 merge word (TW-1545) merged 15 of 18 Phase 1
+branches; TW-1505 and this branch held on conflicts. This branch
+was rebased onto the rebased TW-1505 (tip `4421733`), which sits
+on `origin/main` 320cd6f. New commits: RED `8342f83`, GREEN
+`97b19e1`, format-only `26a1abf`, evidence `afde83d`,
+composition fix `f0fbb7e`. New tip: `f0fbb7e`. The original
+report above describes the work as built on e31a923 and is
+unchanged; the section 4 prediction that the second branch
+would rebase over the other's pipeline hunks is what happened,
+as follows.
+
+Conflicts and composition, keeping both branches' semantics:
+
+- `test_verify_engine_pipeline.py`: this branch's
+  TestSessionStateSurvivesPipelineInstances was appended after
+  the TW-1510 and TW-1505 sections; every test kept (36 test
+  functions in the composed file).
+- `pipeline.py` `_run_selfie_stage`: the composed scoring line
+  is TW-1505's `evaluate_challenges_in_order` (the any-order
+  `evaluate_challenges` remains only for the door service and
+  is not imported by the pipeline) combined with this branch's
+  non-empty guard: `active_ok = bool(challenge_results) and
+  all(challenge_results.values())`. An unissued set therefore
+  still fails closed under the in-order evaluator.
+- One fix beyond the textual conflicts: Behavior C's router
+  test originally posted the selfie frames in the pre-TW-1505
+  wire shape (`frames`, raw bytes), which the HTTP test client
+  cannot even serialize. The merged router contract is
+  `frame_images_b64` (base64), the shape the three sibling call
+  sites already used; the test now posts that shape, with its
+  assertions unchanged (commit `f0fbb7e`).
+
+Fresh results on the stacked branch (2026-12-01): verify +
+identity selection `pytest tests/ -k 'verify or identity'`:
+**416 passed, 0 failed** (410 on TW-1505 alone, plus this
+branch's tests). Router file alone: 12 passed. `ruff check`
+and `ruff format --check` clean on all 11 touched .py files.
+
+Migration condition, unchanged and restated for the merge:
+`supabase/migration_verify_v4.sql` is file-only on this branch.
+It has not been applied anywhere and must be applied before or
+with any deploy of this code, or session creation fails on the
+missing columns.
