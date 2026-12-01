@@ -5,6 +5,7 @@ Jobs:
   - Sunday 23:00 UTC  → sync all connections for Pro/Premium orgs
   - Monday 06:00 UTC  → weekly operating brief (email + SMS) for all Pro/Premium orgs
   - 1st Monday 07:00 UTC (monthly) → AI audit for all Pro/Premium orgs
+  - Hourly at :15 UTC → verify-engine retention execution (TW-1507)
 
 All jobs are fire-and-forget: errors are logged, never raised.
 Scheduler is started on FastAPI startup and shut down cleanly on shutdown.
@@ -205,6 +206,53 @@ def _job_monthly_audit() -> None:
             log.error("[scheduler] Monthly audit failed for org %s: %s", org_id, exc)
 
 
+def _job_verify_retention() -> None:
+    """Hourly — execute the verify engine's retention state machine
+    (TW-1507, finding V4): due retention actions, the staging sweep,
+    abandoned-session expiry, and the 24-month dormancy drop.
+
+    Deliberately NOT gated on the production capture flag: the job
+    must already be running before capture is ever enabled, and
+    actions recorded while the flag is off still execute. Skips
+    cleanly when the template key is not provisioned (nothing can
+    have been captured without it). Fire-and-forget like every job
+    here: errors are logged, never raised.
+    """
+    log.info("[scheduler] Running verify retention job")
+    try:
+        import base64
+        import os
+        from datetime import datetime, timezone
+        from pathlib import Path
+
+        key_b64 = os.environ.get("VFY_TEMPLATE_KEY_B64")
+        if not key_b64:
+            log.warning(
+                "[scheduler] verify retention skipped: VFY_TEMPLATE_KEY_B64 not set"
+            )
+            return
+        from ..verify.engine.config import EngineConfig
+        from ..verify.engine.crypto import AesGcmEncryptor
+        from ..verify.engine.retention import run_retention
+        from ..verify.engine.staging import EncryptedFileStaging
+        from ..verify.engine.store import SupabaseVerifyStore
+
+        encryptor = AesGcmEncryptor(base64.b64decode(key_b64))
+        staging = EncryptedFileStaging(
+            Path(os.environ.get("VFY_STAGING_DIR", "/tmp/vfy-staging")), encryptor
+        )
+        summary = run_retention(
+            SupabaseVerifyStore(get_db()),
+            staging,
+            now=datetime.now(timezone.utc),
+            config=EngineConfig.from_env(),
+        )
+    except Exception as exc:
+        log.error("[scheduler] verify retention job failed: %s", exc)
+        return
+    log.info("[scheduler] verify retention done: %s", summary)
+
+
 # ---------------------------------------------------------------------------
 # Scheduler lifecycle
 # ---------------------------------------------------------------------------
@@ -246,8 +294,19 @@ def start_scheduler() -> None:
         misfire_grace_time=3600,
     )
 
+    # Hourly at :15 UTC — verify-engine retention execution (TW-1507)
+    _scheduler.add_job(
+        _job_verify_retention,
+        CronTrigger(minute=15, timezone="UTC"),
+        id="verify_retention",
+        replace_existing=True,
+        misfire_grace_time=3600,
+    )
+
     _scheduler.start()
-    log.info("[scheduler] Started — 3 jobs registered (sync/brief/audit)")
+    log.info(
+        "[scheduler] Started — 4 jobs registered (sync/brief/audit/verify-retention)"
+    )
 
 
 def stop_scheduler() -> None:
