@@ -551,3 +551,21 @@ class TestVerdict:
         v = decide(_clean_inputs(dob_band=None), EngineConfig())
         assert v.status == "review"
         assert "dob_unreadable" in v.reasons
+
+    def test_unreadable_expiry_can_never_pass(self):
+        # TW-1510 (finding V7): an expiry no source could read is
+        # not "not expired". document_expired=False conflated the
+        # two, so an unreadable expiry rode a clean pass.
+        v = decide(_clean_inputs(expiry_unreadable=True), EngineConfig())
+        assert v.status == "review"
+        assert "document_expiry_unreadable" in v.reasons
+
+    def test_unverifiable_identity_can_never_pass(self):
+        # TW-1510 (finding V7): when the name cannot be read, the
+        # identity anchor is never built, so the ban and duplicate
+        # checks silently never ran. The only thing that stopped
+        # such a pass was the persist path crashing on the NOT
+        # NULL anchor column. The combiner owns the stop now.
+        v = decide(_clean_inputs(identity_unverifiable=True), EngineConfig())
+        assert v.status == "review"
+        assert "identity_unverifiable" in v.reasons
