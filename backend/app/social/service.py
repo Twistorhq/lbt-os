@@ -3968,6 +3968,86 @@ def _case_subject(db, report: dict) -> tuple[str, MemberContext]:
     return subject_id, subject_ctx
 
 
+def _release_rsvps_on_restriction(
+    db, *, subject_id, sanction_id, actor_id, now
+) -> None:
+    """TW-1498 Q4 (founder ruling, 2026-12-01): a restriction
+    taking effect releases the subject's RSVPs to events that
+    have not yet occurred, and each affected host is notified
+    once per event.
+
+    'Not yet occurred' is the service's own boundary (the
+    request_rsvp "event has already started" check): an event
+    whose starts_at is at or before now is past, and its records
+    stand untouched. Cancelled events are skipped the same way.
+    Release writes the terminal status 'released' (migration
+    social_v5 extends the rsn_rsvps status CHECK): like
+    'declined', the row is final, so lifting or overturning the
+    restriction later does NOT resurrect the RSVP. A freed
+    'going' seat promotes the waitlist, mirroring withdraw_rsvp.
+
+    Host notification rides the TW-1496 outbox seam
+    (rsn_notifications, kind 'host_rsvp_released', case_ref =
+    the sanction): this layer only enqueues; the Notify
+    delivery worker (TW-1515) sends. A host is never notified
+    about their own restriction. The pass is idempotent: a
+    second restriction finds no live RSVPs left, releases
+    nothing, and notifies nobody. Only 'restriction' triggers
+    it: a strike changes no attendance, and a suspension is
+    time-boxed, so RSVPs past its window stay the member's.
+    """
+    affected: dict[str, dict] = {}
+    for rsvp_row in _fetch(db, "rsn_rsvps", user_id=str(subject_id)):
+        if rsvp_row.get("status") not in ("going", "waitlist", "requested"):
+            continue
+        event = _fetch_one(db, "rsn_events", id=rsvp_row["event_id"])
+        if event is None or event.get("status") == "cancelled":
+            continue
+        starts = _parse_ts(event.get("starts_at"))
+        if starts is not None and starts <= now:
+            continue
+        was_going = rsvp_row.get("status") == "going"
+        _update_by_id(db, "rsn_rsvps", rsvp_row["id"], {"status": "released"})
+        _audit(
+            db,
+            actor_id,
+            "rsvp.released",
+            f"rsvp:{rsvp_row['id']}",
+            f"sanction:{sanction_id} event:{event['id']} "
+            f"from_status:{rsvp_row.get('status')}",
+            now=now,
+        )
+        entry = affected.setdefault(
+            event["id"], {"event": event, "count": 0, "promote": False}
+        )
+        entry["count"] += 1
+        entry["promote"] = entry["promote"] or was_going
+    for entry in affected.values():
+        event = entry["event"]
+        host_id = event.get("host_user_id")
+        if host_id and str(host_id) != str(subject_id):
+            note = enqueue_notification(
+                db,
+                user_id=str(host_id),
+                kind="host_rsvp_released",
+                contact_row=None,
+                event_id=event["id"],
+                case_ref=sanction_id,
+                now=now,
+            )
+            _audit(
+                db,
+                actor_id,
+                "host.notify_enqueued",
+                f"event:{event['id']}",
+                f"sanction:{sanction_id} host:{host_id} "
+                f"released_rsvps:{entry['count']} notification:{note['id']}",
+                now=now,
+            )
+        if entry["promote"]:
+            _promote_waitlist(db, event, now)
+
+
 def issue_sanction(
     db, actor_id: UUID, report_id: UUID, payload: models.SanctionCreate, *, now=None
 ) -> dict:
@@ -4031,6 +4111,16 @@ def issue_sanction(
         f"level={level}",
         now=now,
     )
+    if level == "restriction":
+        # TW-1498 Q4: the restriction taking effect also releases
+        # the subject's future RSVPs and notifies affected hosts.
+        _release_rsvps_on_restriction(
+            db,
+            subject_id=subject_id,
+            sanction_id=row["id"],
+            actor_id=ctx.user_id,
+            now=now,
+        )
     return _sanction_out(row)
 
 
