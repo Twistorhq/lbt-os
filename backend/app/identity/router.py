@@ -203,11 +203,13 @@ def migrate_clerk(body: ClerkMigrateIn, request: Request, db: Client = Depends(g
     identity user, and return a Twistor session. After migration the
     client uses Twistor tokens exclusively.
 
-    M4: replay-protected (clerk_migrated_at set once; repeats rejected)
-    and sunsettable via TWISTOR_IDENTITY_CLERK_MIGRATION_ENABLED=false.
+    M4: replay-protected (clerk_migrated_at set once; repeats rejected).
+    TW-1512 (finding V9): the window is CLOSED unless
+    TWISTOR_IDENTITY_CLERK_MIGRATION_ENABLED is affirmatively set
+    (1/true/yes) — an unset flag no longer leaves the bridge open.
     """
     if os.environ.get(
-        "TWISTOR_IDENTITY_CLERK_MIGRATION_ENABLED", "true"
+        "TWISTOR_IDENTITY_CLERK_MIGRATION_ENABLED", "false"
     ).lower() not in ("1", "true", "yes"):
         raise HTTPException(status_code=410, detail="Clerk migration window is closed")
     try:
