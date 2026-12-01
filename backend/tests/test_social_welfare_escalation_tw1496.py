@@ -153,8 +153,11 @@ class TestEscalationExecutes:
         assert case["target_id"] == event["id"]
         assert case["status"] == "open"
         assert esc["case_id"] == case["id"]
-        # Priority lands on the staff queue, never ambassador triage.
-        assert service._report_out(case)["queue"] == "staff"
+        # The case is staff-queue only: it carries no metro, and the
+        # desk's ambassador scoping fails closed on a metro-less case
+        # (the _report_metro rule), so ambassadors never see it.
+        assert case["metro"] is None
+        assert case["category"] == "other_serious"
 
         packets = db.rows("rsn_evidence_packets")
         assert len(packets) == 1
@@ -230,9 +233,7 @@ class TestEscalationExecutes:
         assert len(_welfare_cases(db)) == 1
         assert len(db.rows("rsn_notifications")) == 1
 
-    def test_sent_is_reachable_only_through_the_delivery_hook(
-        self, db, group, event
-    ):
+    def test_sent_is_reachable_only_through_the_delivery_hook(self, db, group, event):
         uid = _checked_in(db, group, event)
         _add_contact(db, uid)
         _respond(db, uid, event, response="fine", help_action="silent_alert")
@@ -259,9 +260,9 @@ class TestNotifyMigrationContract:
         return path.read_text()
 
     def test_notifications_table_created_idempotently(self, sql):
-        assert re.search(
-            r"CREATE TABLE IF NOT EXISTS rsn_notifications", sql
-        ), "rsn_notifications must be created idempotently"
+        assert re.search(r"CREATE TABLE IF NOT EXISTS rsn_notifications", sql), (
+            "rsn_notifications must be created idempotently"
+        )
 
     def test_notifications_rls_deny_all(self, sql):
         assert "ALTER TABLE rsn_notifications ENABLE ROW LEVEL SECURITY" in sql

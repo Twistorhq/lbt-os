@@ -53,6 +53,7 @@ Cross-cutting enforcement (TW-660 brief, spec Sections 5.9-5.11):
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -2089,10 +2090,14 @@ def record_encounter_confirm(
 
 # ---------------------------------------------------------------------------
 # Stage 3: welfare checks (Section 7.3). Records are enums and
-# timestamps only. Escalation is a record shape for the Phase 6
-# safety console: it surfaces help options fast and freezes the
-# session's evidence on a silent alert; it never dispatches rescue
-# and never claims to.
+# timestamps only. TW-1496: the escalation EXECUTES. On need_help,
+# a silent alert, or two unanswered prompts, the server opens a
+# priority Safety Desk case, freezes the session's welfare records
+# into an evidence packet under legal hold, and enqueues a Notify
+# message to the member's trusted contact. The response reports
+# only what actually happened (notify_status: sent, queued, or
+# no_contact_on_file). It never dispatches rescue, and no state
+# anywhere claims a notification that has not been sent.
 # ---------------------------------------------------------------------------
 
 
@@ -2109,12 +2114,299 @@ def _welfare_out(row: dict, escalation: dict | None) -> dict:
     }
 
 
-def _escalation(reason: str, now: datetime) -> dict:
+# ---------------------------------------------------------------------------
+# Trusted contacts (TW-1496): the member-settable record the
+# welfare flow notifies. Only the channel hash is ever stored.
+# ---------------------------------------------------------------------------
+
+
+def _channel_hash(channel: str) -> str:
+    """Canonicalize a contact channel to its storage hash. Email
+    channels fold case; phone channels fold to digits (a bare
+    10-digit number gains the leading 1), so the same channel
+    written two ways is one contact."""
+    text = channel.strip()
+    if "@" in text:
+        normalized = text.lower()
+    else:
+        digits = "".join(c for c in text if c.isdigit())
+        if len(digits) == 10:
+            digits = "1" + digits
+        normalized = digits
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def _trusted_contact_out(row: dict) -> dict:
+    return {
+        "id": row["id"],
+        "contact_name": row["contact_name"],
+        "relationship": row.get("relationship"),
+        "created_at": _iso(row.get("created_at")),
+    }
+
+
+def add_trusted_contact(
+    db, user_id: UUID, payload: models.TrustedContactCreate, *, now=None
+) -> dict:
+    ctx = get_member_context(db, user_id)
+    _require_voice(ctx)
+    channel_hash = _channel_hash(payload.contact_channel)
+    existing = _fetch_one(
+        db,
+        "rsn_trusted_contacts",
+        user_id=ctx.user_id,
+        contact_channel_hash=channel_hash,
+    )
+    if existing is not None:
+        return _trusted_contact_out(existing)
+    row = _insert(
+        db,
+        "rsn_trusted_contacts",
+        {
+            "id": str(uuid4()),
+            "user_id": ctx.user_id,
+            "contact_name": payload.contact_name,
+            "contact_channel_hash": channel_hash,
+            "relationship": payload.relationship,
+            "created_at": _resolve_now(now),
+        },
+    )
+    return _trusted_contact_out(row)
+
+
+def list_trusted_contacts(db, user_id: UUID, *, now=None) -> list[dict]:
+    ctx = get_member_context(db, user_id)
+    _require_not_banned(ctx)
+    rows = _fetch(db, "rsn_trusted_contacts", user_id=ctx.user_id)
+    rows.sort(key=lambda r: str(r.get("created_at") or ""))
+    return [_trusted_contact_out(r) for r in rows]
+
+
+def _trusted_contact_row(db, user_id: str) -> dict | None:
+    rows = _fetch(db, "rsn_trusted_contacts", user_id=user_id)
+    if not rows:
+        return None
+    rows.sort(key=lambda r: str(r.get("created_at") or ""))
+    return rows[0]
+
+
+# ---------------------------------------------------------------------------
+# Notify seam (TW-1496): rsn_notifications is the outbox between
+# this service and the Notify delivery layer (migration_social_
+# v4). The service enqueues; the delivery layer sends and records
+# the outcome through mark_notification_sent, the ONLY writer of
+# a 'sent' status. Until a delivery worker exists, an enqueued
+# message honestly sits at 'queued'.
+# ---------------------------------------------------------------------------
+
+
+def enqueue_notification(
+    db,
+    *,
+    user_id: str,
+    kind: str,
+    contact_row: dict | None,
+    event_id,
+    case_ref,
+    now: datetime,
+) -> dict:
+    return _insert(
+        db,
+        "rsn_notifications",
+        {
+            "id": str(uuid4()),
+            "user_id": user_id,
+            "kind": kind,
+            "trusted_contact_id": contact_row["id"] if contact_row else None,
+            "contact_channel_hash": (
+                contact_row["contact_channel_hash"] if contact_row else None
+            ),
+            "event_id": str(event_id) if event_id else None,
+            "case_ref": str(case_ref) if case_ref else None,
+            "status": "queued",
+            "created_at": now,
+            "sent_at": None,
+        },
+    )
+
+
+def mark_notification_sent(db, notification_id, *, now=None) -> dict:
+    """The Notify delivery layer's completion hook: a send that
+    actually happened is recorded here, and only here."""
+    row = _fetch_one(db, "rsn_notifications", id=str(notification_id))
+    if row is None:
+        raise NotFoundError()
+    now = _resolve_now(now)
+    updated = _update_by_id(
+        db, "rsn_notifications", row["id"], {"status": "sent", "sent_at": now}
+    )
+    return updated or {**row, "status": "sent", "sent_at": now}
+
+
+# ---------------------------------------------------------------------------
+# The executed escalation (TW-1496). Every step is idempotent: a
+# member who asks twice, or a console read after the fact, lands
+# on the same case, packet, and notification.
+# ---------------------------------------------------------------------------
+
+_WELFARE_CASE_MARKER = "WELFARE ESCALATION (priority)"
+
+
+def _welfare_case_for(db, member_id: str, event_id) -> dict | None:
+    rows = _fetch(db, "rsn_reports", reporter_id=member_id, target_id=str(event_id))
+    for row in rows:
+        if row.get("status") in ("open", "triaged") and str(
+            row.get("description") or ""
+        ).startswith(_WELFARE_CASE_MARKER):
+            return row
+    return None
+
+
+def _open_welfare_case(db, *, member_id: str, event: dict, reason: str, now) -> dict:
+    existing = _welfare_case_for(db, member_id, event["id"])
+    if existing is not None:
+        return existing
+    row = _insert(
+        db,
+        "rsn_reports",
+        {
+            "id": str(uuid4()),
+            "reporter_id": member_id,
+            "subject_user_id": member_id,
+            "target_type": "event",
+            "target_id": event["id"],
+            "category": "other_serious",
+            "description": (
+                f"{_WELFARE_CASE_MARKER}: {reason} during event "
+                f"{event['id']}. Opened automatically by the welfare "
+                "flow; the member asked for help or did not answer."
+            ),
+            "status": "open",
+            "assigned_to": None,
+            # No metro on purpose: ambassador queue scoping fails
+            # closed on a metro-less case, so a welfare case is
+            # staff-queue only (the _report_metro rule).
+            "metro": None,
+            "resolution_note": None,
+            "created_at": now,
+            "resolved_at": None,
+        },
+    )
+    _audit(db, member_id, "welfare.escalated", f"report:{row['id']}", reason, now=now)
+    return row
+
+
+def _freeze_welfare_evidence(db, *, member_id: str, case: dict, event_id, now) -> dict:
+    existing = _fetch_one(
+        db, "rsn_evidence_packets", case_type="report", case_ref=case["id"]
+    )
+    if existing is not None:
+        return existing
+    rows = _fetch(db, "rsn_welfare_checks", event_id=str(event_id), user_id=member_id)
+    rows.sort(key=lambda r: str(r.get("prompted_at") or ""))
+    items: list[dict] = []
+    prev_hash = None
+    added_at = now.isoformat()
+    for r in rows:
+        content = json.dumps(
+            {
+                "id": r["id"],
+                "event_id": r["event_id"],
+                "user_id": r["user_id"],
+                "prompted_at": _iso(r.get("prompted_at")),
+                "response": r.get("response"),
+                "help_action": r.get("help_action"),
+                "responded_at": _iso(r.get("responded_at")),
+            },
+            sort_keys=True,
+        )
+        content_sha256 = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        item_hash = safety.evidence_item_hash(
+            prev_hash,
+            kind="welfare_check",
+            ref=r["id"],
+            content_sha256=content_sha256,
+            actor=member_id,
+            added_at=added_at,
+        )
+        items.append(
+            {
+                "kind": "welfare_check",
+                "ref": r["id"],
+                "content_sha256": content_sha256,
+                "note": "welfare record frozen at escalation",
+                "added_by": member_id,
+                "added_at": added_at,
+                "item_hash": item_hash,
+                "prev_hash": prev_hash,
+            }
+        )
+        prev_hash = item_hash
+    packet = _insert(
+        db,
+        "rsn_evidence_packets",
+        {
+            "id": str(uuid4()),
+            "case_type": "report",
+            "case_ref": case["id"],
+            "snapshot_manifest": {"items": items, "chain_head": prev_hash},
+            "created_by": member_id,
+            "created_at": now,
+            # Legal hold IS the freeze: attach_evidence refuses a
+            # held packet, so the snapshot cannot be amended.
+            "legal_hold": True,
+            "retention_until": now + timedelta(days=365),
+        },
+    )
+    _audit(
+        db,
+        member_id,
+        "welfare.evidence_frozen",
+        f"packet:{packet['id']}",
+        f"items={len(items)}",
+        now=now,
+    )
+    return packet
+
+
+def _execute_welfare_escalation(
+    db, *, member_id: str, event: dict, reason: str, now: datetime
+) -> dict:
+    case = _open_welfare_case(
+        db, member_id=member_id, event=event, reason=reason, now=now
+    )
+    packet = _freeze_welfare_evidence(
+        db, member_id=member_id, case=case, event_id=event["id"], now=now
+    )
+    contact = _trusted_contact_row(db, member_id)
+    notify_status = "no_contact_on_file"
+    if contact is not None:
+        note = next(
+            (
+                n
+                for n in _fetch(db, "rsn_notifications", case_ref=case["id"])
+                if n.get("trusted_contact_id") == contact["id"]
+            ),
+            None,
+        )
+        if note is None:
+            note = enqueue_notification(
+                db,
+                user_id=member_id,
+                kind="welfare_trusted_contact",
+                contact_row=contact,
+                event_id=event["id"],
+                case_ref=case["id"],
+                now=now,
+            )
+        notify_status = note.get("status") or "queued"
     return {
         "reason": reason,
         "help_options": list(HELP_OPTIONS),
-        "notify_trusted_contact": True,
-        "evidence_packet_freeze_requested": reason == "silent_alert",
+        "case_id": case["id"],
+        "evidence_packet_id": packet["id"],
+        "evidence_frozen": bool(packet.get("legal_hold")),
+        "notify_status": notify_status,
         "dispatches_rescue": False,
         "recorded_at": _iso(now),
     }
@@ -2122,14 +2414,23 @@ def _escalation(reason: str, now: datetime) -> dict:
 
 def _escalation_for(db, event_id, user_id: str, now: datetime) -> dict | None:
     rows = _fetch(db, "rsn_welfare_checks", event_id=str(event_id), user_id=user_id)
+    reason = None
     if any(r.get("help_action") == "silent_alert" for r in rows):
-        return _escalation("silent_alert", now)
-    if any(r.get("response") == "need_help" for r in rows):
-        return _escalation("need_help", now)
-    unanswered = [r for r in rows if r.get("response") is None]
-    if len(unanswered) >= 2:
-        return _escalation("no_response", now)
-    return None
+        reason = "silent_alert"
+    elif any(r.get("response") == "need_help" for r in rows):
+        reason = "need_help"
+    else:
+        unanswered = [r for r in rows if r.get("response") is None]
+        if len(unanswered) >= 2:
+            reason = "no_response"
+    if reason is None:
+        return None
+    event = _fetch_one(db, "rsn_events", id=str(event_id))
+    if event is None:
+        return None
+    return _execute_welfare_escalation(
+        db, member_id=user_id, event=event, reason=reason, now=now
+    )
 
 
 def welfare_escalation(db, event_id: UUID, user_id: UUID, *, now=None) -> dict | None:
@@ -2159,6 +2460,10 @@ def prompt_welfare_check(db, event_id: UUID, user_id: UUID, *, now=None) -> dict
             "responded_at": None,
         },
     )
+    # TW-1496: the second unanswered prompt is an escalation
+    # trigger in its own right, so it executes here, on the prompt
+    # path, not only when someone later reads the state.
+    _escalation_for(db, event["id"], str(user_id), now)
     return _welfare_out(row, None)
 
 
@@ -2180,9 +2485,16 @@ def respond_welfare_check(
         )
         if r.get("response") is None
     ]
+    help_action = payload.help_action
+    if help_action == "trusted_contact_notified":
+        # TW-1496: a notification outcome is a server fact, never a
+        # client claim. The member cannot record that a contact was
+        # notified; the honest status is derived from the
+        # rsn_notifications row in the escalation payload.
+        help_action = "none"
     patch = {
         "response": payload.response,
-        "help_action": payload.help_action,
+        "help_action": help_action,
         "responded_at": now,
     }
     if pending:

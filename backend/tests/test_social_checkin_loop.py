@@ -488,7 +488,11 @@ class TestWelfare:
         # The system surfaces help; it never claims to dispatch rescue.
         assert esc["dispatches_rescue"] is False
 
-    def test_silent_alert_requests_evidence_freeze(self, db, host, group, event):
+    def test_silent_alert_freezes_evidence(self, db, host, group, event):
+        # TW-1496: the freeze is real now, not a requested flag: an
+        # evidence packet exists under legal hold and the escalation
+        # reports it. (This test previously asserted the claim field
+        # evidence_packet_freeze_requested, which TW-1496 removed.)
         uid = self._checked_in(db, group, event)
         out = service.respond_welfare_check(
             db,
@@ -500,7 +504,9 @@ class TestWelfare:
         )
         esc = out["escalation"]
         assert esc is not None and esc["reason"] == "silent_alert"
-        assert esc["evidence_packet_freeze_requested"] is True
+        assert esc["evidence_frozen"] is True
+        packets = db.rows("rsn_evidence_packets")
+        assert len(packets) == 1 and packets[0]["legal_hold"] is True
 
     def test_two_unanswered_prompts_escalate(self, db, host, group, event):
         uid = self._checked_in(db, group, event)
