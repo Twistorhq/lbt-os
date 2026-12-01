@@ -684,6 +684,17 @@ def get_report_disclosure(
     return _call(service.get_report_disclosure, db, UUID(claims["sub"]), report_id)
 
 
+@router.get("/safety/reports/{report_id}/welfare-case")
+@limiter.limit("300/minute")
+def get_welfare_case(
+    request: Request,
+    report_id: UUID,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    return _call(service.get_welfare_case, db, UUID(claims["sub"]), report_id)
+
+
 @router.post("/safety/appeals", status_code=201)
 @limiter.limit("60/minute")
 def create_appeal(
