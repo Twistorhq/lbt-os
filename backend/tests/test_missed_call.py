@@ -355,5 +355,91 @@ class MissedCallTests(unittest.TestCase):
         self.assertEqual(float(rec["revenue_attributed"]), 400.00)
 
 
+class ProxyHeadersTests(unittest.TestCase):
+    """TW-1466 (review finding T1): behind Fly's TLS proxy, Twilio signs
+    the public https URL while the app sees http, so every webhook 401s;
+    the same posture keys slowapi buckets on the proxy IP for everyone.
+    Production uvicorn must run with --proxy-headers
+    --forwarded-allow-ips=* (backend/Dockerfile). These tests wrap the
+    app in uvicorn's ProxyHeadersMiddleware with the same trust setting
+    to reproduce the production posture in-process."""
+
+    def setUp(self):
+        from fastapi.testclient import TestClient
+
+        from app import config
+        from app.auth import AuthContext, get_auth
+        from app.database import get_db
+        from app.main import app
+
+        self._app = app
+        self._TestClient = TestClient
+        self._token_patch = mock.patch.object(
+            config.settings, "twilio_auth_token", AUTH_TOKEN)
+        self._token_patch.start()
+
+        self.db = FakeDB()
+        _seed_org(self.db)
+        app.dependency_overrides[get_db] = lambda: self.db
+        app.dependency_overrides[get_auth] = lambda: AuthContext(
+            user_id="user-1", org_id=ORG_ID, plan="trades_pro", is_owner=True,
+        )
+        self._overrides = (app, get_db, get_auth)
+
+    def tearDown(self):
+        self._token_patch.stop()
+        app, get_db, get_auth = self._overrides
+        app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(get_auth, None)
+
+    def _post_https_signed(self, client):
+        """Sign the public https URL (what Twilio does) and deliver the
+        webhook over http with the proxy's forwarded-proto header (what
+        Fly does)."""
+        params = _voice_params()
+        https_url = "https://testserver/api/v1/calls/voice-webhook"
+        headers = {
+            "X-Twilio-Signature": _twilio_signature(https_url, params),
+            "X-Forwarded-Proto": "https",
+        }
+        with mock.patch("app.services.call_service._in_business_hours",
+                        return_value=True), \
+             mock.patch("app.services.call_service._ten_dlc_configured",
+                        return_value=True), \
+             mock.patch("app.services.call_service._send_recovery_sms"):
+            return client.post("http://testserver/api/v1/calls/voice-webhook",
+                               data=params, headers=headers)
+
+    def test_https_signed_webhook_401_without_proxy_trust(self):
+        # Control: the pre-fix production posture. No forwarded-header
+        # trust, so request.url stays http and the https signature fails.
+        client = self._TestClient(self._app, raise_server_exceptions=False)
+        resp = self._post_https_signed(client)
+        self.assertEqual(resp.status_code, 401)
+        self.assertEqual(len(self.db._tables["call_logs"]), 0)
+
+    def test_https_signed_webhook_accepted_with_proxy_trust(self):
+        # Regression: with the production proxy posture the same delivery
+        # validates against the https URL and lands.
+        from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+        proxied = ProxyHeadersMiddleware(self._app, trusted_hosts="*")
+        client = self._TestClient(proxied, raise_server_exceptions=False)
+        resp = self._post_https_signed(client)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(len(self.db._tables["call_logs"]), 1)
+
+    def test_dockerfile_trusts_forwarded_headers(self):
+        # Deployment-config guard: the fix lives in the uvicorn CMD, so
+        # pin it. Fly is the only ingress; trusting its forwarded headers
+        # is what makes request.url (and slowapi's client IP) truthful.
+        from pathlib import Path
+
+        dockerfile = Path(__file__).resolve().parents[1] / "Dockerfile"
+        cmd = dockerfile.read_text()
+        self.assertIn("--proxy-headers", cmd)
+        self.assertIn("--forwarded-allow-ips", cmd)
+
+
 if __name__ == "__main__":
     unittest.main()
