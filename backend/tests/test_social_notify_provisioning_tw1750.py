@@ -139,9 +139,7 @@ def test_provisioning_failure_never_breaks_add(db, member, tmp_path, monkeypatch
     is an honestly unresolved notice, never a broken add."""
     blocker = tmp_path / "blocker"
     blocker.write_text("not a directory", encoding="utf-8")
-    monkeypatch.setenv(
-        channel_directory.DIRECTORY_ENV, str(blocker / "channels.json")
-    )
+    monkeypatch.setenv(channel_directory.DIRECTORY_ENV, str(blocker / "channels.json"))
     out = _add_contact(db, member, EMAIL_RAW)
     assert out["contact_name"] == "Aunt May"
     assert service.list_trusted_contacts(db, member)
@@ -269,7 +267,9 @@ def test_welfare_email_delivers_end_to_end(
     assert summary["sent"] == 1
     assert leaf.calls and leaf.calls[0]["to"] == EMAIL_NORM
     notices = [
-        n for n in db.rows("rsn_notifications") if n["kind"] == "welfare_trusted_contact"
+        n
+        for n in db.rows("rsn_notifications")
+        if n["kind"] == "welfare_trusted_contact"
     ]
     assert [n["status"] for n in notices] == ["sent"]
     outcomes = db.rows("rsn_notification_deliveries")
@@ -307,6 +307,8 @@ def test_provisioned_directory_without_key_stays_queued_no_sender(
     assert outcomes[0]["outcome"] == "undelivered"
     assert outcomes[0]["reason"] == "no_sender_configured"
     notices = [
-        n for n in db.rows("rsn_notifications") if n["kind"] == "welfare_trusted_contact"
+        n
+        for n in db.rows("rsn_notifications")
+        if n["kind"] == "welfare_trusted_contact"
     ]
     assert [n["status"] for n in notices] == ["queued"]

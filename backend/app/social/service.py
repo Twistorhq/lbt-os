@@ -2283,20 +2283,26 @@ def _welfare_out(row: dict, escalation: dict | None) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _channel_hash(channel: str) -> str:
-    """Canonicalize a contact channel to its storage hash. Email
-    channels fold case; phone channels fold to digits (a bare
-    10-digit number gains the leading 1), so the same channel
-    written two ways is one contact."""
+def _normalize_channel(channel: str) -> str:
+    """Canonicalize a contact channel. Email channels fold case;
+    phone channels fold to digits (a bare 10-digit number gains
+    the leading 1), so the same channel written two ways is one
+    contact. This normalized string is the channel's identity:
+    it is what gets hashed for storage, and (TW-1750) what the
+    Notify-side directory records for delivery."""
     text = channel.strip()
     if "@" in text:
-        normalized = text.lower()
-    else:
-        digits = "".join(c for c in text if c.isdigit())
-        if len(digits) == 10:
-            digits = "1" + digits
-        normalized = digits
-    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+        return text.lower()
+    digits = "".join(c for c in text if c.isdigit())
+    if len(digits) == 10:
+        digits = "1" + digits
+    return digits
+
+
+def _channel_hash(channel: str) -> str:
+    """The storage hash of a contact channel: sha256 of its
+    normalized form. The raw channel is never stored here."""
+    return hashlib.sha256(_normalize_channel(channel).encode("utf-8")).hexdigest()
 
 
 def _trusted_contact_out(row: dict) -> dict:
@@ -2321,6 +2327,9 @@ def add_trusted_contact(
         contact_channel_hash=channel_hash,
     )
     if existing is not None:
+        # TW-1750: re-adding backfills the Notify-side directory
+        # for a contact added before provisioning existed.
+        _provision_channel_directory(channel_hash, payload.contact_channel)
         return _trusted_contact_out(existing)
     row = _insert(
         db,
@@ -2334,7 +2343,22 @@ def add_trusted_contact(
             "created_at": _resolve_now(now),
         },
     )
+    _provision_channel_directory(channel_hash, payload.contact_channel)
     return _trusted_contact_out(row)
+
+
+def _provision_channel_directory(channel_hash: str, raw_channel: str) -> None:
+    """TW-1750: record hash -> channel in the Notify-side
+    channel directory. This call is the ONLY place the
+    plaintext channel leaves this layer, and it goes to the
+    Notify layer's own store (channel_directory), never into
+    the Social schema. Best-effort by contract: record_channel
+    never raises, and a failed provision leaves the delivery
+    worker at its honest channel_unresolved — it never breaks
+    the member's add."""
+    from . import channel_directory
+
+    channel_directory.record_channel(channel_hash, _normalize_channel(raw_channel))
 
 
 def list_trusted_contacts(db, user_id: UUID, *, now=None) -> list[dict]:
