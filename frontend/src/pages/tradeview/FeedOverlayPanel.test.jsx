@@ -5,7 +5,7 @@
 // (c) a killed feed reads STALE in the UI — never LIVE.
 import { render, screen, fireEvent } from '@testing-library/react'
 import FeedOverlayPanel from './FeedOverlayPanel.jsx'
-import TradeView, { loadFeedLayer } from '../TradeView.jsx'
+import TradeView, { loadFeedLayer, startFeedRefetchLoop } from '../TradeView.jsx'
 import { FEED_LAYERS } from '../../overlays/geoEvents.js'
 
 const NOW = new Date('2026-12-08T12:00:00Z').getTime()
@@ -14,7 +14,7 @@ const OLD = new Date(NOW - 30 * 60 * 1000).toISOString()
 
 const state = (overrides = {}) => ({
   weather_alerts: { enabled: true, fetchedAt: FRESH, error: null, source: { name: 'National Weather Service' }, events: [{}, {}], ...overrides.weather_alerts },
-  road_incidents: { enabled: true, fetchedAt: FRESH, error: null, source: { name: 'Trades feed store (road incidents)' }, events: [{}], ...overrides.road_incidents },
+  road_incidents: { enabled: true, fetchedAt: FRESH, error: null, source: { name: 'Trades feed store (road incidents) — pending source, not yet confirmed' }, events: [{}], ...overrides.road_incidents },
 })
 
 describe('FeedOverlayPanel', () => {
@@ -27,7 +27,10 @@ describe('FeedOverlayPanel', () => {
     // events from shop records.
     expect(screen.getByText(/Weather alerts · source: National Weather Service/)).toBeInTheDocument()
     expect(screen.getByText(/Road & traffic incidents · source: Trades feed store/)).toBeInTheDocument()
-    expect(screen.getByText(/Shop records \(prospects \/ clients\)/)).toBeInTheDocument()
+    // N2: clients (gold) and prospects (violet) are separate legend entries.
+    expect(screen.getByText(/Clients \(shop records\)/)).toBeInTheDocument()
+    expect(screen.getByText(/Prospects \(shop records\)/)).toBeInTheDocument()
+    expect(screen.queryByText(/Shop records \(prospects \/ clients\)/)).not.toBeInTheDocument()
     expect(screen.getByText(/external events, not shop records/i)).toBeInTheDocument()
     // Status lines carry the refresh time.
     expect(screen.getAllByText(/LIVE · source:/)).toHaveLength(2)
@@ -69,6 +72,44 @@ describe('FeedOverlayPanel', () => {
     const aged = state({ weather_alerts: { fetchedAt: OLD } })
     const { container } = render(<FeedOverlayPanel feedState={aged} onToggle={() => {}} now={NOW} />)
     expect(container.querySelector('[data-layer="weather_alerts"]').dataset.freshness).toBe('stale')
+  })
+
+  test('N2 regression: legend shows the gold client pin and the violet prospect pin as two entries', () => {
+    const { container } = render(<FeedOverlayPanel feedState={state()} onToggle={() => {}} now={NOW} />)
+    expect(container.querySelector('.tv-pin-client')).not.toBeNull()
+    expect(container.querySelector('.tv-pin-prospect')).not.toBeNull()
+    expect(screen.getByText(/Clients \(shop records\) · source: your Trades data/)).toBeInTheDocument()
+    expect(screen.getByText(/Prospects \(shop records\) · source: your Trades data/)).toBeInTheDocument()
+  })
+
+  test('N4 regression: a dropped count is surfaced in the layer status and documented in the legend area', () => {
+    const s = state({ weather_alerts: { droppedCount: 2, events: [] } })
+    render(<FeedOverlayPanel feedState={s} onToggle={() => {}} now={NOW} />)
+    expect(screen.getByText(/2 dropped \(no mappable location\)/)).toBeInTheDocument()
+    expect(screen.getByText(/county-based NWS alerts with no/i)).toBeInTheDocument()
+  })
+
+  test('N5 regression: the road placeholder source reads as pending, and the NWS fallback path is labeled distinct', () => {
+    const s = state({ weather_alerts: { via: 'fallback-direct-nws' } })
+    render(<FeedOverlayPanel feedState={s} onToggle={() => {}} now={NOW} />)
+    expect(screen.getByText(/pending source \(no upstream source confirmed yet\)/i)).toBeInTheDocument()
+    expect(screen.getAllByText(/direct NWS fallback \(TW-446\)/i).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/not the Trades feed store|not the feed store/i).length).toBeGreaterThan(0)
+  })
+
+  test('N3 regression: startFeedRefetchLoop schedules on the layer TTL and stops cleanly', () => {
+    const roadDef = FEED_LAYERS.find((l) => l.id === 'road_incidents')
+    let capturedDelay = null
+    let capturedCb = null
+    let cleared = null
+    const stop = startFeedRefetchLoop(roadDef, () => {}, {
+      setIntervalFn: (cb, delay) => { capturedCb = cb; capturedDelay = delay; return 42 },
+      clearIntervalFn: (id) => { cleared = id },
+    })
+    expect(capturedDelay).toBe(roadDef.ttlMs)
+    expect(typeof capturedCb).toBe('function')
+    stop()
+    expect(cleared).toBe(42)
   })
 
   test('(c3) a feed that dies before any data reads UNAVAILABLE, not live, not stale', () => {
@@ -116,6 +157,9 @@ describe('loadFeedLayer — store first, honest fallback', () => {
     // normalizer (no position) — the layer still resolves honestly.
     expect(payload.layer).toBe('weather_alerts')
     expect(payload.source.name).toBe('National Weather Service')
+    // N5/N4: fallback is labeled, and the unmappable alert is counted.
+    expect(payload.via).toBe('fallback-direct-nws')
+    expect(payload.droppedCount).toBe(1)
   })
 
   test('road incidents get NO invented fallback — a dead store rejects', async () => {

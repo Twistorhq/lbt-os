@@ -26,4 +26,5 @@ export {
   nwsAlertsToFeedPayload,
   layerFreshness,
   layerStatusLine,
+  isRefetchDue,
 } from './geoEvents.js';

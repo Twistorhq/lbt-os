@@ -10,6 +10,7 @@ import {
   nwsAlertsToFeedPayload,
   layerFreshness,
   layerStatusLine,
+  isRefetchDue,
 } from './geoEvents.js';
 
 const NOW = new Date('2026-12-08T12:00:00Z').getTime();
@@ -93,6 +94,104 @@ describe('normalizeFeedPayload', () => {
     expect(() =>
       normalizeFeedPayload({ layer: 'weather_alerts', fetchedAt: FRESH, events: [] }, 'road_incidents'),
     ).toThrow(/mismatch/);
+  });
+
+  // TW-1778 fix round — Rosa HOLD regression tests.
+  it('H1 regression: missing fetchedAt yields fetchedAt null and never LIVE', () => {
+    const p = normalizeFeedPayload(
+      { layer: 'road_incidents', source: { name: 'Src', url: '' }, events: [{ id: 'r1', title: 'Closure', lat: 39.7, lon: -104.9 }] },
+      'road_incidents',
+    );
+    expect(p.fetchedAt).toBeNull();
+    expect(p.events[0].fetchedAt).toBeNull();
+    expect(layerFreshness({ enabled: true, fetchedAt: p.fetchedAt, now: NOW, ttlMs: TTL })).toBe('unavailable');
+  });
+
+  it('H1 regression: invalid fetchedAt (not-a-date) yields fetchedAt null and never LIVE', () => {
+    const p = normalizeFeedPayload(
+      { layer: 'road_incidents', source: { name: 'Src', url: '' }, fetchedAt: 'not-a-date', events: [{ id: 'r1', title: 'Closure', lat: 39.7, lon: -104.9 }] },
+      'road_incidents',
+    );
+    expect(p.fetchedAt).toBeNull();
+    expect(layerFreshness({ enabled: true, fetchedAt: p.fetchedAt, now: NOW, ttlMs: TTL })).not.toBe('live');
+    expect(layerFreshness({ enabled: true, fetchedAt: p.fetchedAt, error: 'x', now: NOW, ttlMs: TTL })).toBe('unavailable');
+  });
+
+  it('H2 regression: a mixed-layer payload drops events whose layer differs from the payload layer', () => {
+    const p = normalizeFeedPayload(
+      {
+        layer: 'road_incidents',
+        source: { name: 'Src', url: '' },
+        fetchedAt: FRESH,
+        events: [
+          { id: 'r1', layer: 'road_incidents', title: 'Closure', lat: 39.7, lon: -104.9 },
+          { id: 'w1', layer: 'weather_alerts', title: 'Storm Warning', lat: 39.7, lon: -104.9 },
+        ],
+      },
+      'road_incidents',
+    );
+    expect(p.events.map((e) => e.id)).toEqual(['r1']);
+    expect(p.events.every((e) => e.layer === 'road_incidents')).toBe(true);
+    expect(p.droppedCount).toBe(1);
+  });
+
+  it('N4 regression: geometry-less events are counted as dropped, not silently swallowed', () => {
+    const p = normalizeFeedPayload(
+      {
+        layer: 'weather_alerts',
+        fetchedAt: FRESH,
+        events: [
+          { id: 'w1', title: 'County alert, no geometry' },
+          { id: 'w2', title: 'Pinned alert', lat: 39.7, lon: -104.9 },
+        ],
+      },
+      'weather_alerts',
+    );
+    expect(p.events).toHaveLength(1);
+    expect(p.droppedCount).toBe(1);
+    const line = layerStatusLine({ freshness: 'live', fetchedAt: FRESH, sourceName: 'NWS', count: 1, droppedCount: p.droppedCount });
+    expect(line).toMatch(/1 dropped/);
+  });
+
+  it('N5 regression: the road registry source is flagged pending, not presented as a confirmed source', () => {
+    const road = feedLayerById('road_incidents');
+    expect(road.sourcePending).toBe(true);
+    expect(road.source.name).toMatch(/pending/i);
+  });
+});
+
+describe('nwsAlertsToFeedPayload — N4/N5 fix round', () => {
+  it('counts geometry-less county alerts as dropped and labels the fallback via', () => {
+    const p = nwsAlertsToFeedPayload({
+      alerts: [
+        { id: 'n1', event: 'Wind Advisory', severity: 'Moderate', headline: 'Gusts', geometry: null },
+        { id: 'n2', event: 'Storm Warning', severity: 'Severe', headline: 'Storm', geometry: { type: 'Polygon', coordinates: [[[-105, 39.7], [-104.9, 39.7], [-104.9, 39.8], [-105, 39.7]]] } },
+      ],
+      fetchedAt: FRESH,
+      source: { name: 'National Weather Service', url: 'https://www.weather.gov' },
+    });
+    expect(p.events).toHaveLength(1);
+    expect(p.droppedCount).toBe(1);
+    expect(p.via).toBe('fallback-direct-nws');
+  });
+  it('H1 regression (fallback path): invalid fetchedAt becomes null, never fabricated', () => {
+    const p = nwsAlertsToFeedPayload({ alerts: [], fetchedAt: 'not-a-date', source: { name: 'NWS', url: '' } });
+    expect(p.fetchedAt).toBeNull();
+  });
+});
+
+describe('layerFreshness — N1/N3 fix round', () => {
+  const FUTURE = new Date(NOW + 60 * 60 * 1000).toISOString();
+  it('N1 regression: a future fetchedAt (negative age) never reads LIVE', () => {
+    expect(layerFreshness({ enabled: true, fetchedAt: FUTURE, now: NOW, ttlMs: TTL })).not.toBe('live');
+    expect(layerFreshness({ enabled: true, fetchedAt: FUTURE, now: NOW, ttlMs: TTL })).toBe('stale');
+  });
+  it('N3 regression: isRefetchDue fires at the TTL boundary for an enabled, idle layer only', () => {
+    expect(isRefetchDue({ enabled: true, fetchedAt: OLD, now: NOW, ttlMs: TTL })).toBe(true);
+    expect(isRefetchDue({ enabled: true, fetchedAt: FRESH, now: NOW, ttlMs: TTL })).toBe(false);
+    expect(isRefetchDue({ enabled: false, fetchedAt: OLD, now: NOW, ttlMs: TTL })).toBe(false);
+    expect(isRefetchDue({ enabled: true, loading: true, fetchedAt: OLD, now: NOW, ttlMs: TTL })).toBe(false);
+    expect(isRefetchDue({ enabled: true, fetchedAt: null, now: NOW, ttlMs: TTL })).toBe(false);
   });
 });
 

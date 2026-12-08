@@ -46,6 +46,16 @@ export default function FeedOverlayPanel({ feedState, onToggle, now = Date.now()
           ttlMs: def.ttlMs,
         })
         const sourceName = s.source?.name || def.source.name
+        // N5: the registry placeholder is NOT a real source. Until a store
+        // payload overrides it (source name differs from the registry
+        // placeholder), present it honestly as the pending store source.
+        const isPendingSource = !!def.sourcePending && sourceName === def.source.name
+        const displaySource = isPendingSource
+          ? 'Trades feed store — pending, no upstream source confirmed yet'
+          : sourceName
+        // N5: the direct TW-446 NWS fallback is a distinct path from the
+        // store path and is labeled as such wherever its data is shown.
+        const isFallback = s.via === 'fallback-direct-nws'
         return (
           <div key={def.id} className="tv-feed-layer" data-layer={def.id} data-freshness={freshness}>
             <label
@@ -72,9 +82,16 @@ export default function FeedOverlayPanel({ feedState, onToggle, now = Date.now()
                 {layerStatusLine({
                   freshness,
                   fetchedAt: s.fetchedAt || null,
-                  sourceName,
+                  sourceName: displaySource,
                   count: s.events ? s.events.length : undefined,
+                  droppedCount: s.droppedCount || 0,
                 })}
+                {isFallback && (
+                  <span className="tv-feed-via"> · via direct NWS fallback (TW-446 live module) — not the Trades feed store</span>
+                )}
+                {isPendingSource && (
+                  <span className="tv-feed-via"> · awaiting a store payload with a confirmed upstream source</span>
+                )}
               </p>
             )}
           </div>
@@ -85,25 +102,47 @@ export default function FeedOverlayPanel({ feedState, onToggle, now = Date.now()
           Overlay legend — external events, not shop records:
         </p>
         <ul className="tv-feed-legend-list">
-          {FEED_LAYERS.map((def) => (
-            <li key={def.id}>
-              <span
-                className={`tv-overlay-pin ${def.pinClass} tv-overlay-pin-legend`}
-                style={{ '--pin': def.color }}
-                aria-hidden="true"
-              >
-                <span>{def.glyph}</span>
-              </span>{' '}
-              {def.label} · source: {feedState?.[def.id]?.source?.name || def.source.name}
-            </li>
-          ))}
+          {FEED_LAYERS.map((def) => {
+            const s = feedState?.[def.id] || {}
+            const legendSourceName = s.source?.name || def.source.name
+            const pending = !!def.sourcePending && legendSourceName === def.source.name
+            const legendSource = pending
+              ? 'Trades feed store — pending source (no upstream source confirmed yet)'
+              : legendSourceName
+            const viaBit = s.via === 'fallback-direct-nws' ? ' · via direct NWS fallback (TW-446), not the feed store' : ''
+            return (
+              <li key={def.id}>
+                <span
+                  className={`tv-overlay-pin ${def.pinClass} tv-overlay-pin-legend`}
+                  style={{ '--pin': def.color }}
+                  aria-hidden="true"
+                >
+                  <span>{def.glyph}</span>
+                </span>{' '}
+                {def.label} · source: {legendSource}{viaBit}
+              </li>
+            )
+          })}
+          {/* N2: clients and prospects are distinct pins — gold square for
+              clients, violet circle for prospects — listed separately. */}
+          <li>
+            <span className="tv-pin tv-pin-client tv-overlay-pin-legend" style={{ '--pin': '#F0B35D' }} aria-hidden="true">
+              <span>◆</span>
+            </span>{' '}
+            Clients (shop records) · source: your Trades data
+          </li>
           <li>
             <span className="tv-pin tv-pin-prospect tv-overlay-pin-legend" style={{ '--pin': '#7C5CFF' }} aria-hidden="true">
               <span>◈</span>
             </span>{' '}
-            Shop records (prospects / clients) · source: your Trades data
+            Prospects (shop records) · source: your Trades data
           </li>
         </ul>
+        <p className="tv-note">
+          Note: alerts or events with no mappable location (for example county-based NWS alerts with no
+          geometry or point) cannot be pinned — they are counted as dropped in the layer status above,
+          so a layer showing 0 events may still have dropped alerts.
+        </p>
       </div>
     </fieldset>
   )

@@ -28,7 +28,7 @@ import { isSampleMode } from '../lib/sampleMode'
 // TW-446: framework-agnostic public-data overlays (vanilla JS, zero deps).
 // Same modules the Astro website imports verbatim — no React/Leaflet inside.
 import { fetchRecentPermits, PERMIT_SOURCE, fetchAlerts, fetchCurrentConditions, NWS_SOURCE, safeFetch } from '../overlays/index.js'
-import { FEED_LAYERS, WEATHER_ALERTS_LAYER, normalizeFeedPayload, nwsAlertsToFeedPayload } from '../overlays/geoEvents.js'
+import { FEED_LAYERS, WEATHER_ALERTS_LAYER, normalizeFeedPayload, nwsAlertsToFeedPayload, isRefetchDue } from '../overlays/geoEvents.js'
 import FeedOverlayPanel from './tradeview/FeedOverlayPanel.jsx'
 
 const DENVER = [39.7392, -104.9903]
@@ -61,10 +61,24 @@ export async function loadFeedLayer(def, { storeFetch, weatherFetch } = {}) {
   if (def.id === WEATHER_ALERTS_LAYER && weatherFetch) {
     const result = await weatherFetch()
     if (!result.ok) throw new Error(result.error || 'Weather feed unreachable')
+    // N5: nwsAlertsToFeedPayload tags this `via: 'fallback-direct-nws'` so
+    // the panel/popup label it as the direct TW-446 path, not the store.
     return nwsAlertsToFeedPayload(result.data)
   }
   throw new Error(`No feed source available for layer ${def.id}`)
 }
+
+// N3: refetch loop — an enabled layer is refreshed on its own TTL cadence
+// so LIVE is maintained by real refetches, not by a toggle-time fetch that
+// quietly ages out. A failed refetch goes through loadOne's error path:
+// last-good data stays, the error flips the verdict to STALE.
+// Exported (with injectable timers) so the cadence is unit-testable.
+export function startFeedRefetchLoop(def, callback, { setIntervalFn = setInterval, clearIntervalFn = clearInterval } = {}) {
+  const id = setIntervalFn(callback, def.ttlMs)
+  return () => clearIntervalFn(id)
+}
+
+export { isRefetchDue }
 
 const SQL_COLUMNS = ['id', 'name', 'kind', 'trade', 'address', 'phone', 'owner', 'email']
 
@@ -433,7 +447,7 @@ export default function TradeView() {
     Object.fromEntries(
       FEED_LAYERS.map((d) => [
         d.id,
-        { enabled: false, loading: false, fetchedAt: null, error: null, source: d.source, events: [] },
+        { enabled: false, loading: false, fetchedAt: null, error: null, source: d.source, events: [], droppedCount: 0, via: null },
       ])
     )
   )
@@ -728,7 +742,7 @@ export default function TradeView() {
             `<strong>${esc(ev.title)}</strong> — external feed event<br>` +
             (ev.detail ? `${esc(ev.detail)}<br>` : '') +
             (ev.severity ? `Severity: ${esc(ev.severity)}<br>` : '') +
-            `<small>Source: ${esc(ev.source?.name || payload.source.name)} · as of ${esc(new Date(payload.fetchedAt).toLocaleString())}<br>Not a shop record — overlay data only.</small>`
+            `<small>Source: ${esc(ev.source?.name || payload.source.name)} · as of ${esc(payload.fetchedAt ? new Date(payload.fetchedAt).toLocaleString() : 'unknown time')}${payload.via === 'fallback-direct-nws' ? ' · via direct NWS fallback (TW-446), not the feed store' : ''}<br>Not a shop record — overlay data only.</small>`
           if (ev.geometry) {
             L.geoJSON(ev.geometry, {
               style: { color: def.color, weight: 2, dashArray: '5 4', fillOpacity: 0.1 },
@@ -748,7 +762,16 @@ export default function TradeView() {
         feedLayerRefs.current[def.id] = layer
         setFeedState((prev) => ({
           ...prev,
-          [def.id]: { ...prev[def.id], loading: false, fetchedAt: payload.fetchedAt, error: null, source: payload.source, events: payload.events },
+          [def.id]: {
+            ...prev[def.id],
+            loading: false,
+            fetchedAt: payload.fetchedAt,
+            error: null,
+            source: payload.source,
+            events: payload.events,
+            droppedCount: payload.droppedCount || 0,
+            via: payload.via || 'store',
+          },
         }))
       } catch {
         if (cancelled) return
@@ -760,9 +783,12 @@ export default function TradeView() {
         }))
       }
     }
+    const stopRefetch = []
     FEED_LAYERS.forEach((def) => {
       if (feedState[def.id]?.enabled) {
         loadOne(def)
+        // N3: refetch on the layer's TTL cadence while it stays enabled.
+        stopRefetch.push(startFeedRefetchLoop(def, () => { if (!cancelled) loadOne(def) }))
       } else if (feedLayerRefs.current[def.id]) {
         map.removeLayer(feedLayerRefs.current[def.id])
         feedLayerRefs.current[def.id] = null
@@ -774,6 +800,7 @@ export default function TradeView() {
     return () => {
       cancelled = true
       clearInterval(tick)
+      stopRefetch.forEach((stop) => stop())
     }
     // feedState is read for the enabled flags only; loadOne writes state
     // and must not retrigger this effect.

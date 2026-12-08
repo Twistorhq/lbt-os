@@ -61,7 +61,12 @@ export const FEED_LAYERS = Object.freeze([
   Object.freeze({
     id: ROAD_INCIDENTS_LAYER,
     label: 'Road & traffic incidents',
-    source: Object.freeze({ name: 'Trades feed store (road incidents)', url: '' }),
+    // N5: this registry entry is a PLACEHOLDER, not a real upstream source.
+    // No road source is confirmed until a store payload overrides it with
+    // its own source (Dre's registry: Kansas DOT WZDx, CC0). The panel must
+    // present it as pending/store, never as the source of the data.
+    source: Object.freeze({ name: 'Trades feed store (road incidents) — pending source, not yet confirmed', url: '' }),
+    sourcePending: true,
     ttlMs: 5 * 60 * 1000,
     glyph: '!',
     color: '#ffb020',
@@ -98,6 +103,9 @@ function normalizeSource(raw, fallback) {
  */
 export function normalizeGeoEvent(raw, { layerId, payloadSource, payloadFetchedAt } = {}) {
   if (!raw || typeof raw !== 'object') return null;
+  // H2: a per-event layer that differs from the payload/requested layer is
+  // dropped — never painted with the requested layer's pin/legend.
+  if (raw.layer && layerId && raw.layer !== layerId) return null;
   const layer = raw.layer || layerId || '';
   if (!feedLayerById(layer)) return null;
   let lat = asFiniteNumber(raw.lat ?? raw.latitude);
@@ -145,7 +153,10 @@ export function normalizeFeedPayload(raw, expectedLayerId) {
     throw new Error(`Feed payload layer mismatch: asked ${expectedLayerId}, got ${layerId}`);
   }
   const source = normalizeSource(raw.source, def.source);
-  const fetchedAt = asIsoOrNull(raw.fetchedAt ?? raw.fetched_at) || new Date().toISOString();
+  // H1: NEVER fabricate fetchedAt. Missing/invalid provenance stays null,
+  // which layerFreshness renders UNAVAILABLE/STALE — never LIVE. Stamping
+  // "now" here made provenance-free data look freshly fetched.
+  const fetchedAt = asIsoOrNull(raw.fetchedAt ?? raw.fetched_at);
   const rawEvents = Array.isArray(raw.events) ? raw.events : Array.isArray(raw.features) ? raw.features : [];
   const events = [];
   for (const e of rawEvents) {
@@ -156,7 +167,10 @@ export function normalizeFeedPayload(raw, expectedLayerId) {
       // skip the malformed event, keep the rest of the layer
     }
   }
-  return { layer: layerId, source, fetchedAt, events };
+  // N4: dropped events (malformed, layer-mismatched, or without any
+  // mappable point/geometry — e.g. county-based NWS alerts) are counted,
+  // never silently swallowed, so "0 events" cannot hide an active alert.
+  return { layer: layerId, source, fetchedAt, events, droppedCount: rawEvents.length - events.length, via: 'store' };
 }
 
 /**
@@ -166,6 +180,9 @@ export function normalizeFeedPayload(raw, expectedLayerId) {
  * untouched — this is the same live NWS data, relabeled honestly.
  */
 export function nwsAlertsToFeedPayload({ alerts, fetchedAt, source }) {
+  // H1 applies here too: an invalid/missing fetchedAt normalizes to null
+  // (never "now"); a valid one passes through with its instant untouched.
+  const honestFetchedAt = asIsoOrNull(fetchedAt);
   const events = [];
   for (const a of alerts || []) {
     const n = normalizeGeoEvent(
@@ -182,11 +199,20 @@ export function nwsAlertsToFeedPayload({ alerts, fetchedAt, source }) {
         startsAt: a.onset,
         endsAt: a.expires,
       },
-      { layerId: WEATHER_ALERTS_LAYER, payloadSource: source, payloadFetchedAt: fetchedAt },
+      { layerId: WEATHER_ALERTS_LAYER, payloadSource: source, payloadFetchedAt: honestFetchedAt },
     );
     if (n) events.push(n);
   }
-  return { layer: WEATHER_ALERTS_LAYER, source, fetchedAt, events };
+  // N4 + N5: droppedCount surfaces geometry-less alerts; `via` labels this
+  // as the direct TW-446 NWS fallback, distinct from the store path.
+  return {
+    layer: WEATHER_ALERTS_LAYER,
+    source,
+    fetchedAt: honestFetchedAt,
+    events,
+    droppedCount: (alerts || []).length - events.length,
+    via: 'fallback-direct-nws',
+  };
 }
 
 /**
@@ -208,20 +234,42 @@ export function layerFreshness({ enabled, loading = false, fetchedAt = null, err
   if (!fetchedAt) return loading ? 'loading' : 'unavailable';
   const age = now - new Date(fetchedAt).getTime();
   if (!Number.isFinite(age)) return 'unavailable';
+  // N1: a future fetchedAt (negative age) is clamped out of LIVE — a
+  // timestamp ahead of the clock cannot be trusted as fresh, and without
+  // this it would read LIVE until now passed fetchedAt + TTL.
+  if (age < 0) return 'stale';
   return age <= ttlMs ? 'live' : 'stale';
 }
 
+/**
+ * N3: is an enabled layer due a refetch? Due once its data reaches the TTL
+ * boundary (or it has no successful fetch yet and is not already loading /
+ * errored into its retry). TradeView's refetch loop polls this on a tick
+ * and on a per-layer TTL interval, so LIVE is maintained by real refetches
+ * — and a failed refetch simply lets the data age into STALE as before.
+ */
+export function isRefetchDue({ enabled, loading = false, fetchedAt = null, now = Date.now(), ttlMs }) {
+  if (!enabled || loading) return false;
+  if (!fetchedAt) return false; // the initial load owns the first fetch
+  const age = now - new Date(fetchedAt).getTime();
+  if (!Number.isFinite(age)) return true;
+  return age >= ttlMs;
+}
+
 /** Human line for a layer's freshness, e.g. "LIVE · refreshed 11:42 AM". */
-export function layerStatusLine({ freshness, fetchedAt, sourceName, count }) {
+export function layerStatusLine({ freshness, fetchedAt, sourceName, count, droppedCount }) {
   const when = fetchedAt ? new Date(fetchedAt).toLocaleTimeString() : null;
   const countBit = typeof count === 'number' ? `${count} event${count === 1 ? '' : 's'} · ` : '';
+  // N4: a dropped count rides every status line that has one, so a LIVE
+  // layer showing 0 pinned events still discloses unmappable alerts.
+  const droppedBit = droppedCount ? ` · ${droppedCount} dropped (no mappable location)` : '';
   switch (freshness) {
     case 'live':
-      return `${countBit}LIVE · source: ${sourceName} · refreshed ${when}`;
+      return `${countBit}LIVE · source: ${sourceName} · refreshed ${when}${droppedBit}`;
     case 'stale':
-      return `${countBit}STALE · source: ${sourceName} · last refreshed ${when || 'never'} — feed not updating, treat with care`;
+      return `${countBit}STALE · source: ${sourceName} · last refreshed ${when || 'never'} — feed not updating, treat with care${droppedBit}`;
     case 'unavailable':
-      return `Unavailable · source: ${sourceName} · feed unreachable — showing no overlay pins for this layer`;
+      return `Unavailable · source: ${sourceName} · feed unreachable — showing no overlay pins for this layer${droppedBit}`;
     case 'loading':
       return `Loading · source: ${sourceName}…`;
     default:
