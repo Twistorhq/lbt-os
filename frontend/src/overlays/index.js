@@ -15,3 +15,16 @@ export {
 export { fetchRecentPermits, fetchPermitsNear, PERMIT_SOURCE } from './permits.js';
 
 export { fetchAlerts, fetchCurrentConditions, NWS_SOURCE } from './nws.js';
+
+export {
+  FEED_LAYERS,
+  WEATHER_ALERTS_LAYER,
+  ROAD_INCIDENTS_LAYER,
+  feedLayerById,
+  normalizeGeoEvent,
+  normalizeFeedPayload,
+  nwsAlertsToFeedPayload,
+  layerFreshness,
+  layerStatusLine,
+  isRefetchDue,
+} from './geoEvents.js';

@@ -28,6 +28,8 @@ import { isSampleMode } from '../lib/sampleMode'
 // TW-446: framework-agnostic public-data overlays (vanilla JS, zero deps).
 // Same modules the Astro website imports verbatim — no React/Leaflet inside.
 import { fetchRecentPermits, PERMIT_SOURCE, fetchAlerts, fetchCurrentConditions, NWS_SOURCE, safeFetch } from '../overlays/index.js'
+import { FEED_LAYERS, WEATHER_ALERTS_LAYER, normalizeFeedPayload, nwsAlertsToFeedPayload, isRefetchDue } from '../overlays/geoEvents.js'
+import FeedOverlayPanel from './tradeview/FeedOverlayPanel.jsx'
 
 const DENVER = [39.7392, -104.9903]
 const STORM_COLORS = { tornado: '#FF4D5E', wind: '#FFB020', hail: '#6FD3FF', other: '#7C5CFF' }
@@ -38,6 +40,46 @@ const PERMIT_COLORS = { residential: '#F0B35D', commercial: '#F97316' } // TW-44
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[c]))
+
+// TW-1778: load one external feed layer. Dre's normalized geo-event store
+// is the primary path (GET /api/v1/tradeview/geo-events). When the store
+// does not answer yet, the weather layer falls back to the direct live
+// NWS module (TW-446) — the same real data, source + fetchedAt intact.
+// Layers with no direct source (road incidents) get NO fallback data:
+// a dead store reads as an error, which the UI renders STALE /
+// UNAVAILABLE — never invented pins, never fake-live.
+export async function loadFeedLayer(def, { storeFetch, weatherFetch } = {}) {
+  if (storeFetch) {
+    try {
+      const r = await storeFetch({ layer: def.id, lat: DENVER[0], lon: DENVER[1] })
+      return normalizeFeedPayload(r.data ?? r, def.id)
+    } catch (storeErr) {
+      if (def.id !== WEATHER_ALERTS_LAYER || !weatherFetch) throw storeErr
+      // fall through to the direct live source below
+    }
+  }
+  if (def.id === WEATHER_ALERTS_LAYER && weatherFetch) {
+    const result = await weatherFetch()
+    if (!result.ok) throw new Error(result.error || 'Weather feed unreachable')
+    // N5: nwsAlertsToFeedPayload tags this `via: 'fallback-direct-nws'` so
+    // the panel/popup label it as the direct TW-446 path, not the store.
+    return nwsAlertsToFeedPayload(result.data)
+  }
+  throw new Error(`No feed source available for layer ${def.id}`)
+}
+
+// N3: refetch loop — an enabled layer is refreshed on its own TTL cadence
+// so LIVE is maintained by real refetches, not by a toggle-time fetch that
+// quietly ages out. A failed refetch goes through loadOne's error path:
+// last-good data stays, the error flips the verdict to STALE.
+// Exported (with injectable timers) so the cadence is unit-testable.
+export function startFeedRefetchLoop(def, callback, { setIntervalFn = setInterval, clearIntervalFn = clearInterval } = {}) {
+  const id = setIntervalFn(callback, def.ttlMs)
+  return () => clearIntervalFn(id)
+}
+
+export { isRefetchDue }
+
 const SQL_COLUMNS = ['id', 'name', 'kind', 'trade', 'address', 'phone', 'owner', 'email']
 
 function stormColor(event) {
@@ -398,6 +440,21 @@ export default function TradeView() {
   const stormLayerRef = useRef(null)
   const oppLayerRef = useRef(null)
   const permitsLayerRef = useRef(null) // TW-446
+  // TW-1778: external feed overlays (weather alerts + road incidents).
+  // Per-layer state carries source + fetchedAt so freshness is rendered
+  // from evidence, not from the toggle. Shop pins never touch this state.
+  const [feedState, setFeedState] = useState(() =>
+    Object.fromEntries(
+      FEED_LAYERS.map((d) => [
+        d.id,
+        { enabled: false, loading: false, fetchedAt: null, error: null, source: d.source, events: [], droppedCount: 0, via: null },
+      ])
+    )
+  )
+  const feedLayerRefs = useRef({})
+  const [feedNow, setFeedNow] = useState(() => Date.now())
+  const setFeedEnabled = (layerId, enabled) =>
+    setFeedState((prev) => ({ ...prev, [layerId]: { ...prev[layerId], enabled } }))
   const wxLayerRef = useRef(null) // TW-446
   const baseLayersRef = useRef({})
   const isTest = typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.MODE === 'test'
@@ -656,6 +713,99 @@ export default function TradeView() {
       mapRef.current = null
     }
   }, [isTest])
+
+  // TW-1778: feed overlay layers — one independent Leaflet layer per
+  // external feed. Toggling a layer off removes ONLY that layer's group;
+  // shop pins live in markersRef and are never touched here. A failed
+  // refresh keeps the last good events on the map but flips the layer's
+  // state to error, which the panel renders as STALE (never LIVE).
+  const feedEnabledKey = FEED_LAYERS.map((d) => (feedState[d.id]?.enabled ? '1' : '0')).join('')
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+    let cancelled = false
+    const loadOne = async (def) => {
+      setFeedState((prev) => ({ ...prev, [def.id]: { ...prev[def.id], loading: true } }))
+      try {
+        const payload = await loadFeedLayer(def, {
+          storeFetch: (params) => tradeviewApi.geoEvents(params),
+          weatherFetch: () => safeFetch(() => fetchAlerts({ lat: DENVER[0], lon: DENVER[1] })),
+        })
+        if (cancelled) return
+        if (feedLayerRefs.current[def.id]) {
+          map.removeLayer(feedLayerRefs.current[def.id])
+          feedLayerRefs.current[def.id] = null
+        }
+        const layer = L.layerGroup()
+        payload.events.forEach((ev) => {
+          const popup =
+            `<strong>${esc(ev.title)}</strong> — external feed event<br>` +
+            (ev.detail ? `${esc(ev.detail)}<br>` : '') +
+            (ev.severity ? `Severity: ${esc(ev.severity)}<br>` : '') +
+            `<small>Source: ${esc(ev.source?.name || payload.source.name)} · as of ${esc(payload.fetchedAt ? new Date(payload.fetchedAt).toLocaleString() : 'unknown time')}${payload.via === 'fallback-direct-nws' ? ' · via direct NWS fallback (TW-446), not the feed store' : ''}<br>Not a shop record — overlay data only.</small>`
+          if (ev.geometry) {
+            L.geoJSON(ev.geometry, {
+              style: { color: def.color, weight: 2, dashArray: '5 4', fillOpacity: 0.1 },
+            }).bindPopup(popup).addTo(layer)
+          }
+          if (ev.lat !== null && ev.lon !== null) {
+            const icon = L.divIcon({
+              className: '',
+              html: `<span class="tv-overlay-pin ${def.pinClass}" style="--pin:${def.color}"><span>${esc(def.glyph)}</span></span>`,
+              iconSize: [28, 28],
+              iconAnchor: [14, 14],
+            })
+            L.marker([ev.lat, ev.lon], { icon, title: ev.title, keyboard: true }).bindPopup(popup).addTo(layer)
+          }
+        })
+        layer.addTo(map)
+        feedLayerRefs.current[def.id] = layer
+        setFeedState((prev) => ({
+          ...prev,
+          [def.id]: {
+            ...prev[def.id],
+            loading: false,
+            fetchedAt: payload.fetchedAt,
+            error: null,
+            source: payload.source,
+            events: payload.events,
+            droppedCount: payload.droppedCount || 0,
+            via: payload.via || 'store',
+          },
+        }))
+      } catch {
+        if (cancelled) return
+        // Dead feed: keep any last-good layer on the map, but the state
+        // now carries the error, so the panel reads STALE / UNAVAILABLE.
+        setFeedState((prev) => ({
+          ...prev,
+          [def.id]: { ...prev[def.id], loading: false, error: 'Feed unreachable' },
+        }))
+      }
+    }
+    const stopRefetch = []
+    FEED_LAYERS.forEach((def) => {
+      if (feedState[def.id]?.enabled) {
+        loadOne(def)
+        // N3: refetch on the layer's TTL cadence while it stays enabled.
+        stopRefetch.push(startFeedRefetchLoop(def, () => { if (!cancelled) loadOne(def) }))
+      } else if (feedLayerRefs.current[def.id]) {
+        map.removeLayer(feedLayerRefs.current[def.id])
+        feedLayerRefs.current[def.id] = null
+      }
+    })
+    // Re-evaluate freshness on a tick so a layer whose data ages past its
+    // TTL flips to STALE on screen without waiting for a toggle.
+    const tick = setInterval(() => setFeedNow(Date.now()), 30000)
+    return () => {
+      cancelled = true
+      clearInterval(tick)
+      stopRefetch.forEach((stop) => stop())
+    }
+    // feedState is read for the enabled flags only; loadOne writes state
+    // and must not retrigger this effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [feedEnabledKey])
 
   // Basemap toggle.
   useEffect(() => {
@@ -1105,6 +1255,7 @@ export default function TradeView() {
               </button>
             )}
           </fieldset>
+          <FeedOverlayPanel feedState={feedState} onToggle={setFeedEnabled} now={feedNow} />
           <p className="tv-note">
             Map pins: ◈ prospect · ◆ client.{' '}
             {liveMode ? 'Live records from your connected data.' : 'Sample records — not real businesses.'}

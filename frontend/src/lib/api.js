@@ -189,6 +189,10 @@ export const tradeviewApi = {
   diagnostics:       (kind, id)          => api.get(`/tradeview/diagnostics/${kind}/${id}`),
   layers:            ()                  => api.get('/tradeview/layers'),
   leaks:             ()                  => api.get('/tradeview/leaks'),
+  // TW-1778: Dre's normalized geo-event feed store — one payload per
+  // external layer, every event carrying source + fetchedAt (see
+  // frontend/src/overlays/geoEvents.js for the contract).
+  geoEvents:         (params)            => api.get('/tradeview/geo-events', { params }),
   actions:           ()                  => api.get('/tradeview/actions'),
   route:             (leak_ids, start)   => api.post('/tradeview/route', { leak_ids, start }),
 }
