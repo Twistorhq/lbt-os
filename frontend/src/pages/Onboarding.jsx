@@ -322,8 +322,9 @@ export default function Onboarding() {
               </div>
               <div className="space-y-4">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1.5">Business Name</label>
+                  <label htmlFor="onboarding-org-name" className="block text-sm font-medium text-gray-700 mb-1.5">Business Name</label>
                   <input
+                    id="onboarding-org-name"
                     autoFocus
                     className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent bg-white placeholder:text-gray-400"
                     placeholder={user?.fullName || 'My Business LLC'}
@@ -332,8 +333,9 @@ export default function Onboarding() {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1.5">City</label>
+                  <label htmlFor="onboarding-city" className="block text-sm font-medium text-gray-700 mb-1.5">City</label>
                   <input
+                    id="onboarding-city"
                     className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent bg-white"
                     value={city}
                     onChange={(e) => setCity(e.target.value)}

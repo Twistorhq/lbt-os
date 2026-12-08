@@ -211,8 +211,12 @@ export default function Billing() {
                     {checkout.isPending ? 'Opening Stripe...' : actionLabel}
                   </button>
                 )}
-                {checkout.isError && (
-                  <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm leading-6 text-rose-700">
+                {/* TW-1751: the checkout mutation is shared by both plan
+                    cards; rendering its error inside every card duplicated
+                    the same alert once per plan. Show it only under the
+                    plan the user actually clicked. */}
+                {checkout.isError && checkout.variables === plan.key && (
+                  <div role="alert" className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm leading-6 text-rose-700">
                     {checkout.error?.response?.data?.detail || 'Could not open Stripe Checkout.'}
                   </div>
                 )}
