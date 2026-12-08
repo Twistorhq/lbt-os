@@ -46,6 +46,7 @@ from .routers import (
     integrations,
     leads,
     leak_engine,
+    map_overlay,
     messages,
     metrics,
     organizations,
@@ -167,6 +168,7 @@ app.include_router(messages.router, prefix="/api/v1")
 app.include_router(revenue_intelligence.router, prefix="/api/v1")
 app.include_router(leak_engine.router, prefix="/api/v1")
 app.include_router(tradeview.router, prefix="/api/v1")
+app.include_router(map_overlay.router, prefix="/api/v1")
 app.include_router(visitor_events.router, prefix="/api/v1")
 
 # TW-593 science data layer V1 — six lanes, each router carries its own
