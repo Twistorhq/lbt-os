@@ -226,6 +226,13 @@ class MemberContext:
     suspended: bool = False
     suspended_until: datetime | None = None
     restricted: bool = False
+    # TW-945 item 3: group-scope bans, resolved from active
+    # rsn_bans rows for this identity anchor. A group ban binds
+    # only the named group; it is never a platform ban.
+    group_banned_ids: frozenset[str] = frozenset()
+
+    def is_group_banned(self, group_id) -> bool:
+        return str(group_id) in self.group_banned_ids
 
     @property
     def band_rank(self) -> int:
@@ -286,6 +293,7 @@ def get_member_context(
     band = None
     anchor = None
     banned = False
+    group_banned_ids: set[str] = set()
     state = _fetch_one(db, "vfy_verification_states", user_id=uid)
     if state is not None:
         anchor = state.get("identity_anchor_hash")
@@ -307,8 +315,12 @@ def get_member_context(
             if anchor_row is not None and anchor_row.get("is_banned"):
                 banned = True
             for ban in _fetch(db, "rsn_bans", identity_anchor_hash=anchor):
-                if ban.get("scope") == "platform" and ban.get("lifted_at") is None:
+                if ban.get("lifted_at") is not None:
+                    continue
+                if ban.get("scope") == "platform":
                     banned = True
+                elif ban.get("scope") == "group" and ban.get("group_id"):
+                    group_banned_ids.add(str(ban["group_id"]))
     scores = _fetch_one(db, "rsn_trust_scores", user_id=uid)
     standing = scores.get("standing_tier") if scores else "verified"
     trust_band = scores.get("band") if scores else "good_standing"
@@ -343,6 +355,7 @@ def get_member_context(
         suspended=suspended,
         suspended_until=suspended_until,
         restricted=restricted,
+        group_banned_ids=frozenset(group_banned_ids),
     )
 
 
@@ -351,6 +364,13 @@ def _require_not_banned(ctx: MemberContext) -> None:
         # Section 5.11: a banned identity gets less than the ghost
         # town: refusal, on reads as well as writes.
         raise ForbiddenError("account refused")
+
+
+def _require_not_group_banned(ctx: MemberContext, group_id) -> None:
+    # TW-945 item 3: a group-scope ban is a real refusal for that
+    # group, in the same fail-closed shape as a platform ban.
+    if ctx.is_group_banned(group_id):
+        raise ForbiddenError("banned from this group")
 
 
 def _require_voice(ctx: MemberContext) -> None:
@@ -636,6 +656,8 @@ def _group_visible_to_member(db, ctx: MemberContext, group: dict) -> bool:
     """Band, block, and hidden rules for a verified viewer. Private
     groups are visible as directory cards; their detail is members
     only (get_group applies that second step)."""
+    if ctx.is_group_banned(group["id"]):
+        return False
     if ctx.band_rank < MIN_BAND_RANK[group["min_age_band"]]:
         return False
     if _blocked_between(db, ctx.user_id, group["created_by"]):
@@ -792,6 +814,7 @@ def join_group(db, user_id: UUID, group_id: UUID, *, now=None) -> dict:
     group = _fetch_one(db, "rsn_groups", id=str(group_id))
     if group is None:
         raise NotFoundError()
+    _require_not_group_banned(ctx, group["id"])
     if ctx.band_rank < MIN_BAND_RANK[group["min_age_band"]]:
         raise NotFoundError()
     if _blocked_between(db, ctx.user_id, group["created_by"]):
@@ -972,6 +995,8 @@ def _can_view_event(db, ctx: MemberContext, event: dict, group: dict) -> bool:
     Section 8 audience scopes and blocks. Skeleton viewers see no
     member events at all (Section 5.11)."""
     if ctx.is_skeleton:
+        return False
+    if ctx.is_group_banned(group["id"]):
         return False
     if ctx.band_rank < MIN_BAND_RANK[group["min_age_band"]]:
         return False
@@ -1251,6 +1276,8 @@ def get_series(db, viewer_user_id: UUID, series_id: UUID, *, now=None) -> dict:
         raise NotFoundError()
     group = _fetch_one(db, "rsn_groups", id=series["group_id"])
     if group is None or ctx.is_skeleton:
+        raise NotFoundError()
+    if ctx.is_group_banned(group["id"]):
         raise NotFoundError()
     if ctx.band_rank < MIN_BAND_RANK[group["min_age_band"]]:
         raise NotFoundError()
