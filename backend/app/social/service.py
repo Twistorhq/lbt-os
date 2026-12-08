@@ -732,7 +732,9 @@ def list_groups(
         cards = [
             _group_card(db, g)
             for g in groups
-            if g["visibility"] == "public" and g["min_age_band"] == "age_16_plus"
+            if g["visibility"] == "public"
+            and g["min_age_band"] == "age_16_plus"
+            and not ctx.is_group_banned(g["id"])
         ]
         return sorted(cards, key=lambda c: c["name"])
     visible = [g for g in groups if _group_visible_to_member(db, ctx, g)]
@@ -750,6 +752,8 @@ def get_group(db, viewer_user_id: UUID, group_id: UUID, *, now=None) -> dict:
     if group is None:
         raise NotFoundError()
     if ctx.is_skeleton:
+        if ctx.is_group_banned(group["id"]):
+            raise NotFoundError()
         if group["visibility"] != "public" or group["min_age_band"] != "age_16_plus":
             raise NotFoundError()
         shell = _group_card(db, group)
@@ -870,6 +874,7 @@ def decide_membership(
     group = _fetch_one(db, "rsn_groups", id=str(group_id))
     if group is None:
         raise NotFoundError()
+    _require_not_group_banned(ctx, group["id"])
     actor = _membership(db, group["id"], ctx.user_id)
     if (
         actor is None
@@ -909,6 +914,7 @@ def set_member_role(
     group = _fetch_one(db, "rsn_groups", id=str(group_id))
     if group is None:
         raise NotFoundError()
+    _require_not_group_banned(ctx, group["id"])
     actor = _membership(db, group["id"], ctx.user_id)
     if actor is None or actor.get("status") != "active" or actor.get("role") != "owner":
         raise ForbiddenError("only the group owner assigns roles")
@@ -1145,6 +1151,7 @@ def set_event_location(
         raise NotFoundError()
     if event["host_user_id"] != ctx.user_id:
         raise ForbiddenError("only the host sets the event location")
+    _require_not_group_banned(ctx, event["group_id"])
     now = _resolve_now(now)
     fields = {
         "venue_name": payload.venue_name,
@@ -1309,6 +1316,7 @@ def set_series_location(
         raise NotFoundError()
     if series["host_user_id"] != ctx.user_id:
         raise ForbiddenError("only the host sets the series location")
+    _require_not_group_banned(ctx, series["group_id"])
     now = _resolve_now(now)
     fields = {
         "venue_name": payload.venue_name,
@@ -1694,6 +1702,7 @@ def decide_rsvp(
         raise NotFoundError()
     if event["host_user_id"] != ctx.user_id:
         raise ForbiddenError("only the host decides a requested RSVP")
+    _require_not_group_banned(ctx, event["group_id"])
     if row.get("status") != "requested":
         raise ConflictError("only a requested RSVP awaits a host decision")
     now = _resolve_now(now)
@@ -2151,6 +2160,7 @@ def host_confirm_checkin(
     event, _group = _event_group_or_404(db, event_id)
     if event["host_user_id"] != ctx.user_id:
         raise ForbiddenError("only the event host confirms arrivals at the door")
+    _require_not_group_banned(ctx, _group["id"])
     if event["status"] != "published":
         raise ConflictError(f"event is {event['status']}")
     now = _resolve_now(now)
@@ -2158,6 +2168,8 @@ def host_confirm_checkin(
     subject = get_member_context(db, subject_id)
     if subject.banned:
         raise ForbiddenError("account refused")
+    if subject.is_group_banned(_group["id"]):
+        raise ForbiddenError("banned from this group")
     if str(subject_id) != event["host_user_id"] and (
         _going_rsvp(db, event["id"], str(subject_id)) is None
     ):
@@ -2742,6 +2754,7 @@ def complete_event(db, host_user_id: UUID, event_id: UUID, *, now=None) -> dict:
     event, _group = _event_group_or_404(db, event_id)
     if event["host_user_id"] != ctx.user_id:
         raise ForbiddenError("only the host completes their event")
+    _require_not_group_banned(ctx, _group["id"])
     if event["status"] != "published":
         raise ConflictError(f"event is {event['status']}")
     now = _resolve_now(now)
@@ -3213,6 +3226,11 @@ def _can_view_post(db, ctx: MemberContext, post: dict) -> bool:
     there, because no container rating mediates it."""
     if ctx.is_skeleton:
         return False
+    # TW-945 fix round (Rosa HOLD hole 1): the group-ban check must
+    # precede the author shortcut, or a banned author keeps full
+    # read/write access to their own post in the banned group.
+    if post.get("group_id") and ctx.is_group_banned(post["group_id"]):
+        return False
     author_id = post["author_id"]
     if _blocked_between(db, ctx.user_id, author_id):
         return False
@@ -3318,6 +3336,8 @@ def create_celebration_post(
         group = _fetch_one(db, "rsn_groups", id=str(group_id))
         if group is None:
             raise NotFoundError()
+        if subject.is_group_banned(group["id"]):
+            raise ForbiddenError("banned from this group")
         membership = _membership(db, group["id"], subject.user_id)
         if membership is None or membership.get("status") != "active":
             raise ForbiddenError("celebrations post to the member's own groups")
