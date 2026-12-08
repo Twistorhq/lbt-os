@@ -20,9 +20,12 @@ worker is the delivery layer that drains the outbox:
   on the Notify side of the boundary, through a directory the
   Notify layer owns (SOCIAL_NOTIFY_CHANNEL_DIRECTORY: a JSON
   file mapping channel hash -> raw channel, held outside the
-  Social schema). No directory is provisioned in this codebase
-  today, so the default resolver resolves nothing and every
-  notice honestly stays 'queued' with the reason recorded.
+  Social schema). TW-1750 built the writer: channel_directory
+  .record_channel runs inside service.add_trusted_contact, the
+  only moment the plaintext channel exists. A deployment that
+  has not set the directory path still resolves nothing, and
+  every notice honestly stays 'queued' with the reason
+  recorded.
 
 - Sender truth: sends go through the TW-620 Notify providers
   (Resend for email, Twilio for SMS), built from app settings.
@@ -60,19 +63,19 @@ leaves the notice at 'queued'.
 
 from __future__ import annotations
 
-import json
 import logging
-import os
 from dataclasses import dataclass
-from pathlib import Path
 from uuid import uuid4
 
-from . import service
+from . import channel_directory, service
+
+# The directory env name lives in channel_directory (the store's
+# owner); re-exported here for TW-1515-era references.
+DIRECTORY_ENV = channel_directory.DIRECTORY_ENV
 
 log = logging.getLogger(__name__)
 
 WELFARE_KIND = "welfare_trusted_contact"
-DIRECTORY_ENV = "SOCIAL_NOTIFY_CHANNEL_DIRECTORY"
 DEFAULT_LIMIT = 100
 
 # Undelivered reasons (retryable: the notice stays queued).
@@ -103,21 +106,11 @@ class DeliveryResult:
 
 def directory_resolver():
     """Build the hash -> channel resolver from the Notify side's
-    own directory. The directory is a JSON object mapping
-    contact_channel_hash -> raw channel, held in a file the
-    Notify layer owns (never in the Social schema). Unset,
-    missing, or unreadable all resolve nothing: fail closed to
-    honest 'queued', never guess a channel."""
-    path = os.environ.get(DIRECTORY_ENV)
-    if not path:
-        return lambda channel_hash: None
-    try:
-        mapping = json.loads(Path(path).read_text(encoding="utf-8"))
-        if not isinstance(mapping, dict):
-            raise ValueError("channel directory is not a JSON object")
-    except Exception as exc:
-        log.warning("notify worker: channel directory unusable: %s", exc)
-        return lambda channel_hash: None
+    own directory (channel_directory owns the store: the writer
+    that populates it at trusted-contact add time and this
+    read). Unset, missing, or unreadable all resolve nothing:
+    fail closed to honest 'queued', never guess a channel."""
+    mapping = channel_directory.load_directory()
     return lambda channel_hash: mapping.get(channel_hash)
 
 
@@ -391,9 +384,12 @@ def run_delivery(
     """One delivery pass: fan out, then drain the queue.
 
     resolver / senders are injectable seams; the defaults are the
-    real Notify-side directory and the settings-built providers,
-    which today resolve and configure nothing — so a default run
-    fans out, records channel_unresolved, and sends nothing."""
+    real Notify-side directory and the settings-built providers.
+    What a default run can actually send is exactly what the
+    deployment provisioned (TW-1750): directory entries written
+    at trusted-contact add time, and senders whose credentials
+    settings carries. Anything unprovisioned records its honest
+    undelivered reason and sends nothing."""
     now = service._resolve_now(now)
     if resolver is None:
         resolver = directory_resolver()
