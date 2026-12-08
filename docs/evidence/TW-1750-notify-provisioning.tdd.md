@@ -161,6 +161,25 @@ Plus the already-gated deploy sequence from TW-1515: migrations
 apply in order v4 -> v5 -> v6, then code. Nothing in this branch
 deploys or applies anything.
 
+## Rosa gate (Dec 8, 2026): PASS WITH NITS — both nits fixed same day
+
+Rosa verified first-hand (her comment on TW-1750): all test counts
+exact, RED commit test-only, credential scan clean, 'sent' single
+writer holds, privacy bar holds, e2e seam honest. Two non-blocking
+nits, both fixed in the follow-up commit:
+
+1. `_read_mapping` coerced values with str(v) — a hand-edited JSON
+   null would have resolved to the literal string "None". Now a
+   non-string key or value raises, so the directory fails closed
+   structurally; pinned by
+   test_non_string_directory_value_fails_closed (suite now 16/16;
+   neighbors re-run 194/194 combined).
+2. The lazy in-function import in `_provision_channel_directory`
+   is now a top-level import (channel_directory is stdlib-only,
+   no cycle), making the never-breaks-the-add contract structural.
+
+Nothing merged: the merge waits on the founder's word.
+
 ## Standing limits (named, not silent)
 
 - Backfill is by re-add only: a contact added before the directory

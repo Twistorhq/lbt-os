@@ -74,7 +74,12 @@ def _read_mapping(path: Path) -> dict:
     mapping = json.loads(raw)
     if not isinstance(mapping, dict):
         raise ValueError("channel directory is not a JSON object")
-    return {str(k): str(v) for k, v in mapping.items()}
+    for key, value in mapping.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            # Fail closed structurally: a hand-edited null must
+            # never resolve to the literal string "None".
+            raise ValueError("channel directory holds a non-string entry")
+    return dict(mapping)
 
 
 def load_directory() -> dict:

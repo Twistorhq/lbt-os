@@ -155,6 +155,17 @@ def test_channel_values_never_appear_in_logs(db, member, directory, caplog):
         assert EMAIL_NORM not in record.getMessage()
 
 
+def test_non_string_directory_value_fails_closed(db, member, directory):
+    """A hand-edited null in the directory must resolve nothing,
+    never the literal string 'None' (Rosa nit, TW-1750 gate)."""
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    channel_hash = service._channel_hash(EMAIL_RAW)
+    directory.write_text(json.dumps({channel_hash: None}), encoding="utf-8")
+    assert channel_directory.load_directory() == {}
+    resolver = notify_worker.directory_resolver()
+    assert resolver(channel_hash) is None
+
+
 def test_forget_channel_removes_entry(db, member, directory):
     _add_contact(db, member, EMAIL_RAW)
     channel_hash = service._channel_hash(EMAIL_RAW)

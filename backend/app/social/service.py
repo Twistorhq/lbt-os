@@ -61,7 +61,7 @@ from uuid import UUID, uuid4
 
 from dateutil.rrule import rrulestr
 
-from . import models, rewards, safety
+from . import channel_directory, models, rewards, safety
 
 log = logging.getLogger(__name__)
 
@@ -2356,8 +2356,6 @@ def _provision_channel_directory(channel_hash: str, raw_channel: str) -> None:
     never raises, and a failed provision leaves the delivery
     worker at its honest channel_unresolved — it never breaks
     the member's add."""
-    from . import channel_directory
-
     channel_directory.record_channel(channel_hash, _normalize_channel(raw_channel))
 
 
