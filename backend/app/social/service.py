@@ -4364,10 +4364,39 @@ def create_appeal(
         if target.get("lifted_at") is not None:
             raise ConflictError("ban is already lifted")
         anchor = target.get("identity_anchor_hash")
-    for existing in _fetch(db, "rsn_appeals", target_id=str(payload.target_id)):
+    now = _resolve_now(now)
+    existing_appeals = _fetch(db, "rsn_appeals", target_id=str(payload.target_id))
+    for existing in existing_appeals:
         if existing.get("status") in ("submitted", "under_review"):
             raise ConflictError("an appeal is already pending for this target")
-    now = _resolve_now(now)
+    # TW-945 item 2: re-file limit + cooldown. A decided appeal may
+    # be re-filed at most once (APPEAL_MAX_PER_TARGET total appeals
+    # per target), and only after APPEAL_REFILE_COOLDOWN has run
+    # from the most recent decision.
+    decided = [
+        a for a in existing_appeals
+        if a.get("status") in safety.DECIDED_APPEAL_STATUSES
+    ]
+    if len(decided) >= safety.APPEAL_MAX_PER_TARGET:
+        raise ConflictError(
+            "appeal limit reached for this target: a target may be "
+            f"appealed at most {safety.APPEAL_MAX_PER_TARGET} times"
+        )
+    if decided:
+        decided_times = [
+            ts for a in decided
+            if (ts := _parse_ts(a.get("decided_at")) or _parse_ts(a.get("created_at")))
+            is not None
+        ]
+        decided_at = max(decided_times, default=None)
+        if decided_at is not None:
+            refiling_at = decided_at + safety.APPEAL_REFILE_COOLDOWN
+            if now < refiling_at:
+                raise ConflictError(
+                    "appeal re-file cooldown: this target was decided on "
+                    f"{decided_at.date().isoformat()} and may be appealed "
+                    f"again on or after {refiling_at.date().isoformat()}"
+                )
     sla = safety.appeal_sla(now)
     row = _insert(
         db,
