@@ -71,6 +71,12 @@ def get_events(
             raise HTTPException(
                 status_code=422, detail="bbox values must be numbers"
             ) from None
+        try:
+            # N4 (fix round): inverted / out-of-range boxes are a client
+            # error (422), not an honest empty result.
+            service.validate_bbox(bbox_tuple)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
     events = service.list_events(
         service.get_default_store(),
         layer_ids=layer_ids,
@@ -78,3 +84,51 @@ def get_events(
         include_unlocated=include_unlocated,
     )
     return {"events": events, "count": len(events)}
+
+
+# ---------------------------------------------------------------------------
+# Sofia's frontend contract (TW-1778 fix round, Rosa Hold 2): the backend
+# adapts to the shape her normalizer + tests already encode. Mounted in
+# main.py under the same /api/v1 prefix, so the full path is
+# GET /api/v1/tradeview/geo-events?layer=&lat=&lon=
+# ---------------------------------------------------------------------------
+
+tradeview_router = APIRouter(
+    prefix="/tradeview",
+    tags=["tradeview"],
+    dependencies=[Depends(require_tradeview_subscription)],
+)
+
+
+@tradeview_router.get("/geo-events")
+def get_tradeview_geo_events(
+    layer: str,
+    lat: float | None = None,
+    lon: float | None = None,
+    _user_limit: Annotated[
+        None, Depends(enforce_user_limit(_MAP_OVERLAY_RATE_LIMIT))
+    ] = None,
+):
+    """ONE layer per call, in the frontend's normalized envelope.
+
+    layer: registry id or consumer alias (road_incidents ->
+    road_events_wzdx). lat/lon: the map point; translated to an internal
+    bbox. Both or neither — a lone coordinate is a 422, as are
+    out-of-range coordinates and an unknown layer.
+    """
+    if (lat is None) != (lon is None):
+        raise HTTPException(
+            status_code=422, detail="lat and lon must be given together"
+        )
+    if lat is not None and not (-90.0 <= lat <= 90.0):
+        raise HTTPException(status_code=422, detail="lat must be within [-90, 90]")
+    if lon is not None and not (-180.0 <= lon <= 180.0):
+        raise HTTPException(status_code=422, detail="lon must be within [-180, 180]")
+    try:
+        return service.tradeview_payload(
+            service.get_default_store(), layer, lat=lat, lon=lon
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None

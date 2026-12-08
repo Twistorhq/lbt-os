@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,6 +29,12 @@ from typing import Any
 
 from .models import GeoEvent
 from .registry import LayerSpec
+
+# Fail-safe stamp for a stored row whose fetched_at cannot be parsed
+# (TW-1778 fix round, Rosa N5): the epoch reads as maximally stale,
+# never fresh. Stamping datetime.now() here made a corrupt row look
+# like a just-completed fetch.
+UNKNOWN_FETCHED_AT = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 @dataclass(frozen=True)
@@ -58,7 +65,15 @@ class GeoEventStore:
     """SQLite-backed normalized store. One instance per database path."""
 
     def __init__(self, path: str | Path):
-        self._conn = sqlite3.connect(str(path))
+        # TW-1778 fix round, Rosa Hold 1: the default store is shared
+        # process-wide (service.get_default_store) and the read router's
+        # sync endpoints run on FastAPI's threadpool, so the single
+        # connection MUST be usable from threads other than its creator.
+        # check_same_thread=False plus an RLock serializing every use of
+        # the connection (sqlite3 connections are not safe for concurrent
+        # use even with the thread check off).
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(str(path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(
             """
@@ -96,7 +111,8 @@ class GeoEventStore:
         self._conn.commit()
 
     def close(self) -> None:
-        self._conn.close()
+        with self._lock:
+            self._conn.close()
 
     # -- writes -----------------------------------------------------------
 
@@ -109,20 +125,21 @@ class GeoEventStore:
         feed_updated_at: datetime | None = None,
         error: str | None = None,
     ) -> None:
-        self._conn.execute(
-            "INSERT INTO layer_fetches"
-            " (layer_id, fetched_at, ok, event_count, feed_updated_at, error)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                layer_id,
-                fetched_at.isoformat(),
-                1 if ok else 0,
-                event_count,
-                _iso(feed_updated_at),
-                error,
-            ),
-        )
-        self._conn.commit()
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO layer_fetches"
+                " (layer_id, fetched_at, ok, event_count, feed_updated_at, error)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    layer_id,
+                    fetched_at.isoformat(),
+                    1 if ok else 0,
+                    event_count,
+                    _iso(feed_updated_at),
+                    error,
+                ),
+            )
+            self._conn.commit()
 
     def replace_layer_events(self, layer_id: str, events: list[GeoEvent]) -> None:
         """Snapshot replace: the layer's stored set becomes exactly the
@@ -146,7 +163,7 @@ class GeoEventStore:
             for e in events
             if e.layer_id == layer_id
         ]
-        with self._conn:
+        with self._lock, self._conn:
             self._conn.execute("DELETE FROM geo_events WHERE layer_id = ?", (layer_id,))
             self._conn.executemany(
                 "INSERT INTO geo_events (layer_id, source_event_id, source,"
@@ -179,7 +196,9 @@ class GeoEventStore:
             params.extend(layer_ids)
         sql += " ORDER BY layer_id, source_event_id"
         out: list[GeoEvent] = []
-        for row in self._conn.execute(sql, params):
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        for row in rows:
             event = _row_to_event(row)
             if event.geometry is None:
                 if include_unlocated:
@@ -191,6 +210,10 @@ class GeoEventStore:
         return out
 
     def layer_status(self, spec: LayerSpec, now: datetime) -> LayerStatus:
+        with self._lock:
+            return self._layer_status_locked(spec, now)
+
+    def _layer_status_locked(self, spec: LayerSpec, now: datetime) -> LayerStatus:
         last_ok = self._conn.execute(
             "SELECT fetched_at FROM layer_fetches WHERE layer_id = ? AND ok = 1"
             " ORDER BY id DESC LIMIT 1",
@@ -247,7 +270,9 @@ def _row_to_event(row: sqlite3.Row) -> GeoEvent:
         event_start=parse_ts(row["event_start"]),
         event_end=parse_ts(row["event_end"]),
         source_updated_at=parse_ts(row["source_updated_at"]),
-        fetched_at=parse_ts(row["fetched_at"]) or datetime.now(timezone.utc),
+        # N5 fail-safe: an unparseable fetched_at stamps the epoch
+        # sentinel (maximally stale), never "now".
+        fetched_at=parse_ts(row["fetched_at"]) or UNKNOWN_FETCHED_AT,
         properties=json.loads(row["properties"] or "{}"),
     )
 

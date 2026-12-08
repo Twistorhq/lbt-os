@@ -118,6 +118,21 @@ LAYERS: dict[str, LayerSpec] = {
 }
 
 
+# Consumer-facing aliases (TW-1778 fix round, Rosa Hold 2): Sofia's
+# frontend contract names the road layer "road_incidents"; the store's
+# native id stays "road_events_wzdx". The backend adapts — an alias
+# resolves to the canonical registry id, and the tradeview envelope
+# echoes the id the caller asked for.
+LAYER_ALIASES: dict[str, str] = {
+    "road_incidents": "road_events_wzdx",
+}
+
+
+def resolve_layer_id(layer_id: str) -> str:
+    """Map a consumer alias to its canonical registry layer id."""
+    return LAYER_ALIASES.get(layer_id, layer_id)
+
+
 def get_layer(layer_id: str) -> LayerSpec:
     """Look up a layer record; KeyError names the unknown id."""
     try:
