@@ -335,3 +335,27 @@
 .tv-leak-headline { font-size: 1.25rem; font-weight: 800; color: #ffd9dd; margin: 0 0 0.3rem; }
 .tv-leak-summary ul { margin: 0.5rem 0; padding-left: 1.1rem; font-size: 0.85rem; }
 .tv-leak-summary li { margin: 0.3rem 0; }
+
+/* ---------- TW-1778: external feed overlay pins + panel ---------- */
+/* Overlay pins are hollow outline markers with a warning glyph — a
+   different shape, fill, and pulse from shop pins (filled gold square /
+   violet circle), so an external event can never read as a shop record. */
+.tv-overlay-pin { display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; position: relative; }
+.tv-overlay-pin > span { position: relative; z-index: 1; width: 20px; height: 20px;
+  background: rgba(11, 11, 16, 0.85); color: var(--pin, #6fd3ff);
+  border: 2px solid var(--pin, #6fd3ff); display: inline-flex; align-items: center;
+  justify-content: center; font-size: 0.72rem; font-weight: 900; line-height: 1; }
+.tv-overlay-pin-weather > span { border-radius: 50%; }
+.tv-overlay-pin-road > span { border-radius: 3px; border-style: double; border-width: 3px; }
+.tv-overlay-pin-legend { width: 20px; height: 20px; vertical-align: -4px; }
+.tv-feed-badge { margin-left: auto; font-size: 0.62rem; font-weight: 800;
+  letter-spacing: 0.12em; border-radius: 999px; padding: 0.14rem 0.5rem; flex: none; }
+.tv-feed-badge-live { background: rgba(52, 211, 153, 0.16); color: #34d399; border: 1px solid rgba(52, 211, 153, 0.55); }
+.tv-feed-badge-stale { background: rgba(255, 176, 32, 0.16); color: #ffb020; border: 1px solid rgba(255, 176, 32, 0.6); }
+.tv-feed-badge-unavailable { background: rgba(255, 77, 94, 0.14); color: #ff8a94; border: 1px solid rgba(255, 77, 94, 0.55); }
+.tv-feed-badge-loading { background: rgba(185, 168, 255, 0.14); color: var(--tv-lavender); border: 1px solid rgba(185, 168, 255, 0.5); }
+.tv-feed-badge-off { background: rgba(168, 162, 154, 0.12); color: var(--tv-muted); border: 1px solid rgba(168, 162, 154, 0.4); }
+.tv-feed-legend-list { list-style: none; margin: 0.3rem 0 0; padding: 0; font-size: 0.78rem;
+  color: var(--tv-muted); line-height: 1.45; }
+.tv-feed-legend-list li { margin: 0.3rem 0; }
