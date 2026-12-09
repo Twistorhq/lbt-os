@@ -1,0 +1,237 @@
+// Prepared by Twistor Holdings LLC.
+//
+// TW-1823: member-flow tests for the Social card feed. The suite
+// drives the real components through the fixture-backed client (the
+// explicit preview client implementing the backend wire contract in
+// memory): render the feed, post, like, comment, share, read
+// notifications, join a group. A separate case pins the honest
+// not-live notifications state the live client produces while the
+// backend has no member inbox, and the contract normalizers'
+// fail-closed behavior.
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import SocFeedScreen from '../SocFeedScreen'
+import {
+  createFixtureFeedClient,
+  fetchNotifications,
+} from '../../../lib/socialFeedClient'
+import { normalizeFeed, normalizePost } from '../../../lib/socialFeed'
+
+function renderFeed(client = createFixtureFeedClient()) {
+  return render(<SocFeedScreen client={client} />)
+}
+
+function card(postId) {
+  return document.querySelector(`[data-post-id="${postId}"]`)
+}
+
+describe('SocFeedScreen (TW-1823)', () => {
+  beforeEach(() => {
+    Object.defineProperty(window.navigator, 'clipboard', {
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+      configurable: true,
+    })
+  })
+
+  it('renders the feed as post cards with counts and group context', async () => {
+    renderFeed()
+    expect(
+      await screen.findByText(/LoHi run club is meeting at the Highland bridge/),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/First night out with the Capitol Hill crew/),
+    ).toBeInTheDocument()
+    // The group post names its group; the metro post says Metro.
+    expect(within(card('post-fixture-1')).getByText(/LoHi Run Club/)).toBeInTheDocument()
+    expect(within(card('post-fixture-2')).getByText(/Metro/)).toBeInTheDocument()
+    // Like and comment counts ride the card.
+    expect(within(card('post-fixture-1')).getByText('Like 4')).toBeInTheDocument()
+    expect(within(card('post-fixture-1')).getByText('Comments 1')).toBeInTheDocument()
+    // My own post carries my name; other members stay generic until a
+    // public profile read exists (backend gap, TW-1823).
+    expect(within(card('post-fixture-2')).getByText('Jordan Reyes')).toBeInTheDocument()
+    expect(within(card('post-fixture-1')).getByText('A member')).toBeInTheDocument()
+  })
+
+  it('posts from the composer and the new card lands at the top of the feed', async () => {
+    renderFeed()
+    const box = await screen.findByPlaceholderText('Share what you are up to...')
+    fireEvent.change(box, { target: { value: 'Sunrise hike at Red Rocks, who is in?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Post' }))
+    const newCard = await waitFor(() => {
+      const el = document.querySelector('[data-post-id^="post-fixture-new-"]')
+      expect(el).not.toBeNull()
+      return el
+    })
+    expect(within(newCard).getByText(/Sunrise hike at Red Rocks/)).toBeInTheDocument()
+    expect(within(newCard).getByText('Jordan Reyes')).toBeInTheDocument()
+    // Newest first: the new card precedes the previous top card.
+    const cards = document.querySelectorAll('[data-post-id]')
+    expect(cards[0].dataset.postId).toBe(newCard.dataset.postId)
+  })
+
+  it('likes and unlikes through the reactions contract', async () => {
+    renderFeed()
+    await screen.findByText(/LoHi run club is meeting/)
+    const likeBtn = card('post-fixture-1').querySelector('[data-reaction="like"]')
+    expect(likeBtn.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(likeBtn)
+    await waitFor(() =>
+      expect(
+        card('post-fixture-1')
+          .querySelector('[data-reaction="like"]')
+          .getAttribute('aria-pressed'),
+      ).toBe('true'),
+    )
+    expect(within(card('post-fixture-1')).getByText('Like 5')).toBeInTheDocument()
+    fireEvent.click(card('post-fixture-1').querySelector('[data-reaction="like"]'))
+    await waitFor(() =>
+      expect(
+        card('post-fixture-1')
+          .querySelector('[data-reaction="like"]')
+          .getAttribute('aria-pressed'),
+      ).toBe('false'),
+    )
+    expect(within(card('post-fixture-1')).getByText('Like 4')).toBeInTheDocument()
+  })
+
+  it('opens the comment thread, reads it, and adds a comment', async () => {
+    renderFeed()
+    await screen.findByText(/LoHi run club is meeting/)
+    fireEvent.click(
+      within(card('post-fixture-1')).getByRole('button', { name: /Comment/ }),
+    )
+    expect(
+      await within(card('post-fixture-1')).findByText(/Bringing a friend who just moved here/),
+    ).toBeInTheDocument()
+    const input = within(card('post-fixture-1')).getByPlaceholderText('Add a comment...')
+    fireEvent.change(input, { target: { value: 'See you at the bridge.' } })
+    fireEvent.click(within(card('post-fixture-1')).getByRole('button', { name: 'Reply' }))
+    expect(
+      await within(card('post-fixture-1')).findByText('See you at the bridge.'),
+    ).toBeInTheDocument()
+    expect(within(card('post-fixture-1')).getByText('Comments 2')).toBeInTheDocument()
+  })
+
+  it('shares by copying the post link when Web Share is unavailable', async () => {
+    renderFeed()
+    await screen.findByText(/LoHi run club is meeting/)
+    fireEvent.click(within(card('post-fixture-1')).getByRole('button', { name: 'Share' }))
+    expect(
+      await within(card('post-fixture-1')).findByText('Link copied'),
+    ).toBeInTheDocument()
+    expect(window.navigator.clipboard.writeText).toHaveBeenCalledWith(
+      expect.stringContaining('post=post-fixture-1'),
+    )
+  })
+
+  it('shows the notifications badge, lists activity, and marks all read', async () => {
+    renderFeed()
+    const badge = await screen.findByTestId('notif-badge')
+    expect(badge.textContent).toBe('2')
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications' }))
+    expect(
+      await screen.findByText(/commented on the post you are following/),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/Capitol Hill Night Owls is open/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }))
+    await waitFor(() => expect(screen.queryByTestId('notif-badge')).toBeNull())
+  })
+
+  it('joins a discoverable group from the groups rail', async () => {
+    renderFeed()
+    await screen.findByText('Capitol Hill Night Owls')
+    const row = screen.getByText('Capitol Hill Night Owls').closest('li')
+    fireEvent.click(within(row).getByRole('button', { name: 'Join' }))
+    await waitFor(() =>
+      expect(within(row).getByText('Joined')).toBeInTheDocument(),
+    )
+  })
+
+  it('lists nights out with their source attribution', async () => {
+    renderFeed()
+    expect(
+      await screen.findByText('Winter Lights at the Botanic Gardens'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Listed by Denver Botanic Gardens')).toBeInTheDocument()
+  })
+
+  it('says honestly that notifications are not live when the backend has no inbox', async () => {
+    const notLiveClient = {
+      ...createFixtureFeedClient(),
+      fetchNotifications: async () => ({ status: 'not-live', notifications: [] }),
+    }
+    renderFeed(notLiveClient)
+    await screen.findByText(/LoHi run club is meeting/)
+    expect(screen.queryByTestId('notif-badge')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications' }))
+    expect(
+      await screen.findByText('Notifications are on the way'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/notifications inbox is not live yet/),
+    ).toBeInTheDocument()
+  })
+
+  it('renders an invited membership as Requested, not Join (Rosa finding 1)', async () => {
+    const base = createFixtureFeedClient()
+    const invitedClient = {
+      ...base,
+      fetchGroups: async () => [
+        {
+          id: 'group-invited',
+          name: 'Host Approval Circle',
+          description: null,
+          category: 'social',
+          memberCount: 12,
+          bandLabel: '21+',
+          viewerRole: null,
+          viewerMembershipStatus: 'invited',
+        },
+      ],
+    }
+    renderFeed(invitedClient)
+    const row = (await screen.findByText('Host Approval Circle')).closest('li')
+    expect(within(row).getByText('Requested')).toBeInTheDocument()
+    expect(within(row).queryByRole('button', { name: 'Join' })).toBeNull()
+  })
+
+  it('shows a notifications error state on inbox failure, never a fake empty (Rosa finding 2)', async () => {
+    const failingClient = {
+      ...createFixtureFeedClient(),
+      fetchNotifications: async () => {
+        throw new Error('server exploded')
+      },
+    }
+    renderFeed(failingClient)
+    await screen.findByText(/LoHi run club is meeting/)
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications' }))
+    expect(
+      await screen.findByText('Notifications did not load. Try again in a bit.'),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(/Nothing new. Likes, comments/),
+    ).toBeNull()
+  })
+
+  it('maps a live-client 404 on the notifications path to NOT_LIVE, not an error', async () => {
+    const err = new Error('not found')
+    err.response = { status: 404 }
+    const stub = {
+      get: async () => {
+        throw err
+      },
+    }
+    await expect(fetchNotifications(stub)).resolves.toEqual({
+      status: 'not-live',
+      notifications: [],
+    })
+  })
+
+  it('fails closed on off-contract payloads', () => {
+    expect(normalizePost({ id: 42, body: 'x' })).toBeNull()
+    expect(normalizePost({ id: 'p1' })).toBeNull()
+    expect(normalizeFeed('not-a-list')).toBeNull()
+    expect(normalizeFeed([{ id: 'p1', body: 'ok' }, { nope: true }])).toHaveLength(1)
+  })
+})
