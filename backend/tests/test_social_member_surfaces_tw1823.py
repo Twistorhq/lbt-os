@@ -49,6 +49,8 @@ class FakeStorageDb(FakeDb):
     def __init__(self, tables=None):
         super().__init__(tables)
         self.uploaded = []
+        self.removed = []
+        self.fail_upload = False
         outer = self
 
         class _Bucket:
@@ -56,8 +58,14 @@ class FakeStorageDb(FakeDb):
                 self._name = name
 
             def upload(self, path, file, file_options=None):
+                if outer.fail_upload:
+                    raise RuntimeError("storage is down")
                 outer.uploaded.append((self._name, path, file, file_options))
                 return {"path": path}
+
+            def remove(self, paths):
+                outer.removed.extend(paths)
+                return list(paths)
 
         class _Storage:
             def from_(self, bucket):
@@ -395,7 +403,9 @@ class TestReposts:
         assert len(reposts) == 1
         assert reposts[0]["post_id"] == post["id"]
 
-    def test_group_banned_member_cannot_repost_group_post(self, db, host, group, member):
+    def test_group_banned_member_cannot_repost_group_post(
+        self, db, host, group, member
+    ):
         post = make_post(db, host, group)
         anchor = f"anchor-{member}"
         db.seed(
@@ -415,9 +425,7 @@ class TestReposts:
             service.repost_post(db, member, post["id"], now=LATER)
         assert [r for r in db.rows("rsn_posts") if r.get("repost_of_id")] == []
 
-    def test_private_group_post_does_not_fan_out_to_non_members(
-        self, db, host
-    ):
+    def test_private_group_post_does_not_fan_out_to_non_members(self, db, host):
         private = make_group(db, host, visibility="private")
         insider = add_member(db)
         join(db, private, insider)  # pending request, not a member
@@ -511,7 +519,10 @@ class TestMediaUploads:
 
     def test_jpeg_upload(self, sdb, uploader):
         out = self._upload(
-            sdb, uploader, filename="summit.jpg", file_bytes=JPEG_BYTES,
+            sdb,
+            uploader,
+            filename="summit.jpg",
+            file_bytes=JPEG_BYTES,
             content_type="image/jpeg",
         )
         assert out["media_ref"].endswith(".jpg")
@@ -520,6 +531,33 @@ class TestMediaUploads:
         ghost = add_member(sdb, tier=None, trust_row=False)
         with pytest.raises(service.ForbiddenError):
             self._upload(sdb, ghost)
+
+    def test_storage_outage_is_a_server_fault_not_a_400(self, sdb, uploader):
+        # Rosa TW-1823 finding 1: a storage failure must not be
+        # dressed as a client-side validation refusal.
+        sdb.fail_upload = True
+        with pytest.raises(service.SocialError) as excinfo:
+            self._upload(sdb, uploader)
+        assert not isinstance(excinfo.value, service.ValidationError)
+        assert sdb.rows("rsn_media_uploads") == []
+
+    def test_failed_record_removes_the_orphaned_object(
+        self, sdb, uploader, monkeypatch
+    ):
+        # Rosa TW-1823 finding 2: if the upload lands but the
+        # rsn_media_uploads insert fails, the object is removed.
+        real_insert = service._insert
+
+        def failing_insert(db, table, row):
+            if table == "rsn_media_uploads":
+                raise RuntimeError("db is down")
+            return real_insert(db, table, row)
+
+        monkeypatch.setattr(service, "_insert", failing_insert)
+        with pytest.raises(RuntimeError):
+            self._upload(sdb, uploader)
+        assert len(sdb.uploaded) == 1
+        assert sdb.removed == [sdb.uploaded[0][1]]
 
 
 # ---------------------------------------------------------------------------
@@ -531,9 +569,7 @@ class TestMigrationV7:
     @pytest.fixture(scope="class")
     def sql(self):
         path = (
-            Path(__file__).resolve().parents[2]
-            / "supabase"
-            / "migration_social_v7.sql"
+            Path(__file__).resolve().parents[2] / "supabase" / "migration_social_v7.sql"
         )
         assert path.exists(), "supabase/migration_social_v7.sql missing"
         return path.read_text()
@@ -558,6 +594,6 @@ class TestMigrationV7:
     def test_no_welfare_outbox_reuse(self, sql):
         # The inbox is its own table; v7 must not bolt member
         # inbox columns onto the TW-1496 outbox.
-        assert not re.search(
-            r"ALTER TABLE rsn_notifications\b", sql
-        ), "v7 must not alter rsn_notifications (the welfare outbox)"
+        assert not re.search(r"ALTER TABLE rsn_notifications\b", sql), (
+            "v7 must not alter rsn_notifications (the welfare outbox)"
+        )

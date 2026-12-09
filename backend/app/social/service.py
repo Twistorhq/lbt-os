@@ -3263,9 +3263,7 @@ def _post_out(db, post: dict, ctx: MemberContext) -> dict:
         "viewer_reactions": sorted(viewer_kinds),
         "comment_count": sum(1 for c in comments if c.get("status") == "published"),
         "repost_count": len(reposts),
-        "viewer_reposted": any(
-            r.get("author_id") == ctx.user_id for r in reposts
-        ),
+        "viewer_reposted": any(r.get("author_id") == ctx.user_id for r in reposts),
         "repost_of_id": post.get("repost_of_id"),
         "reposted_by_id": None,
         "repost_id": None,
@@ -3746,6 +3744,8 @@ def mark_notification_read(
 ) -> dict:
     ctx = get_member_context(db, user_id)
     _require_not_banned(ctx)
+    if ctx.is_skeleton:
+        raise ForbiddenError("the inbox is a member surface: verification required")
     row = _fetch_one(db, "rsn_member_notifications", id=str(notification_id))
     # Another member's row answers exactly like a missing one: the
     # inbox is private and its ids are not a directory.
@@ -4090,19 +4090,33 @@ def upload_social_media(
             file_options={"content-type": expected_type, "upsert": "false"},
         )
     except Exception:
-        raise ValidationError("file storage failed") from None
-    row = _insert(
-        db,
-        "rsn_media_uploads",
-        {
-            "id": str(uuid4()),
-            "user_id": ctx.user_id,
-            "storage_path": storage_path,
-            "content_type": expected_type,
-            "file_size": len(file_bytes),
-            "created_at": _resolve_now(now),
-        },
-    )
+        # A storage outage is a server fault, not bad bytes: this
+        # raises the unmapped SocialError base, which the router
+        # lets surface as a 500 rather than dressing it as a 400
+        # the client would read as "your file is invalid".
+        raise SocialError("file storage failed") from None
+    try:
+        row = _insert(
+            db,
+            "rsn_media_uploads",
+            {
+                "id": str(uuid4()),
+                "user_id": ctx.user_id,
+                "storage_path": storage_path,
+                "content_type": expected_type,
+                "file_size": len(file_bytes),
+                "created_at": _resolve_now(now),
+            },
+        )
+    except Exception:
+        # The object landed but its record did not: remove the
+        # object best-effort so the bucket does not accumulate
+        # orphans no row traces to.
+        try:
+            db.storage.from_(SOCIAL_MEDIA_BUCKET).remove([storage_path])
+        except Exception:
+            pass
+        raise
     media_ref = (
         f"{public_base_url.rstrip('/')}/storage/v1/object/public/"
         f"{SOCIAL_MEDIA_BUCKET}/{storage_path}"
