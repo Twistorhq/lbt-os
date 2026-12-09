@@ -15,10 +15,37 @@
  *    notification shape below is the proposed contract; the live
  *    client reports NOT_LIVE on a 404 and the panel says so.
  *
+ * TW-1824 adds the integrated-format layer the founder directed
+ * (Dec 9, 2026): one app, the member picks the format.
+ *  - Formats: 'quick' (Twitter/Threads-style short post), 'update'
+ *    (Facebook-style long-form), 'video' (media-first). The wire
+ *    has no format field today — members create post_type 'update'
+ *    posts — so format is a presentation contract derived from the
+ *    post's own shape: a video media ref makes a video post, a body
+ *    at or under QUICK_MAX_CHARS with no media is a quick post,
+ *    everything else is an update. The composer enforces the same
+ *    shapes at writing time (quick caps at QUICK_MAX_CHARS), so
+ *    what a member writes in a format is what the feed renders.
+ *  - Repost (TikTok-style fan-out): a repost is its own post whose
+ *    payload carries repost_of (the original post, embedded) and
+ *    reposted_by_id. The server fans a repost out to the feeds of
+ *    everyone who follows the reposter; that fan-out is what makes
+ *    local content spread hyper-local. The original carries
+ *    repost_count and viewer_reposted. Proposed wire shape; the
+ *    live client reports NOT_LIVE until Dre's endpoint lands.
+ *  - Profiles and follows: the proposed public profile read carries
+ *    viewer_following so cards and rails can render Follow /
+ *    Following truthfully. NOT_LIVE until the endpoint lands.
+ *
  * Prepared by Twistor Holdings LLC
  */
 
 export const REACTION_KINDS = ['like', 'congrats', 'celebrate']
+
+export const POST_FORMATS = ['quick', 'update', 'video']
+
+/** A quick post is a short post: at or under this many characters. */
+export const QUICK_MAX_CHARS = 280
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -34,6 +61,32 @@ function count(value) {
     : 0
 }
 
+/** True when a media ref points at a directly playable video file. */
+export function isVideoRef(ref) {
+  return (
+    typeof ref === 'string' &&
+    /^https?:\/\//i.test(ref) &&
+    /\.(mp4|webm|mov|m4v)(\?.*)?$/i.test(ref)
+  )
+}
+
+/**
+ * The integrated format of a normalized post (TW-1824): derived
+ * from the post's own shape, never from a label the payload did
+ * not earn. A repost wears the format of the post it carries.
+ */
+export function deriveFormat(post) {
+  const carried = post.repostOf || post
+  if (carried.mediaRefs.some(isVideoRef)) return 'video'
+  if (
+    carried.mediaRefs.length === 0 &&
+    carried.body.trim().length <= QUICK_MAX_CHARS
+  ) {
+    return 'quick'
+  }
+  return 'update'
+}
+
 /** Normalize one backend post payload; null when off-contract. */
 export function normalizePost(raw) {
   if (!isRecord(raw)) return null
@@ -46,9 +99,10 @@ export function normalizePost(raw) {
   const viewerReactions = Array.isArray(raw.viewer_reactions)
     ? raw.viewer_reactions.filter((k) => REACTION_KINDS.includes(k))
     : []
-  return {
+  const post = {
     id,
     authorId: str(raw.author_id) || '',
+    authorName: str(raw.author_name),
     groupId: str(raw.group_id),
     postType: str(raw.post_type) || 'update',
     body,
@@ -60,7 +114,51 @@ export function normalizePost(raw) {
     reactionCounts,
     viewerReactions,
     commentCount: count(raw.comment_count),
+    repostCount: count(raw.repost_count),
+    viewerReposted: raw.viewer_reposted === true,
+    repostedById: str(raw.reposted_by_id),
+    repostedByName: str(raw.reposted_by_name),
+    repostOf: null,
   }
+  if (isRecord(raw.repost_of)) {
+    // One level only: a repost of a repost carries the original.
+    const original = normalizePost({ ...raw.repost_of, repost_of: null })
+    if (original) post.repostOf = original
+  }
+  post.format = deriveFormat(post)
+  return post
+}
+
+/**
+ * Normalize one public profile payload (proposed contract,
+ * TW-1824); null when off-contract. viewer_following is true or
+ * false when the server says, null when it does not — the UI never
+ * guesses a follow state.
+ */
+export function normalizeProfile(raw) {
+  if (!isRecord(raw)) return null
+  const userId = str(raw.user_id)
+  if (!userId) return null
+  return {
+    userId,
+    displayName: str(raw.display_name) || '',
+    bio: str(raw.bio),
+    avatarRef: str(raw.avatar_ref),
+    homeMetro: str(raw.home_metro),
+    followerCount: count(raw.follower_count),
+    followingCount: count(raw.following_count),
+    viewerFollowing:
+      raw.viewer_following === true
+        ? true
+        : raw.viewer_following === false
+          ? false
+          : null,
+  }
+}
+
+export function normalizeProfiles(raw) {
+  if (!Array.isArray(raw)) return null
+  return raw.map(normalizeProfile).filter((p) => p !== null)
 }
 
 /** Normalize a feed list; null when the payload is not a list. */
@@ -301,3 +399,105 @@ export const FIXTURE_FEED = {
     },
   ],
 }
+
+/**
+ * TW-1824 fixture additions: the integrated-format posts and the
+ * local member set the follow / repost fan-out proofs run against.
+ * Kept out of FIXTURE_FEED.posts so the TW-1823 feed fixtures stay
+ * byte-identical; the fixture backend merges these in.
+ *
+ * The cast, all Denver metro:
+ *  - me  Jordan Reyes (the viewer in TW-1823 fixtures)
+ *  - aa  Alex Rivera — LoHi Run Club poster; the viewer follows Alex
+ *  - bb  Blair Thompson — follows the viewer, in no fixture group
+ *  - cc  Casey Nguyen — follows nobody; posts to connections only
+ */
+export const FIXTURE_MEMBERS = [
+  {
+    user_id: '00000000-0000-4000-8000-0000000000me',
+    display_name: 'Jordan Reyes',
+    bio: null,
+    avatar_ref: null,
+    home_metro: 'denver',
+  },
+  {
+    user_id: '00000000-0000-4000-8000-0000000000aa',
+    display_name: 'Alex Rivera',
+    bio: 'LoHi run club, Saturday miles.',
+    avatar_ref: null,
+    home_metro: 'denver',
+  },
+  {
+    user_id: '00000000-0000-4000-8000-0000000000bb',
+    display_name: 'Blair Thompson',
+    bio: 'New to Denver. Coffee first.',
+    avatar_ref: null,
+    home_metro: 'denver',
+  },
+  {
+    user_id: '00000000-0000-4000-8000-0000000000cc',
+    display_name: 'Casey Nguyen',
+    bio: 'Porch sessions and night markets.',
+    avatar_ref: null,
+    home_metro: 'denver',
+  },
+]
+
+export const FIXTURE_FORMAT_POSTS = [
+  {
+    id: 'post-fixture-3',
+    author_id: '00000000-0000-4000-8000-0000000000aa',
+    group_id: null,
+    post_type: 'update',
+    body: 'Sunset laps around the Highland loop. The light over the bridge at golden hour is the whole reason we run this route.',
+    media_refs: ['https://example.invalid/clips/highland-loop.mp4'],
+    visibility: 'metro',
+    audience_scope: 'group',
+    created_at: '2026-12-09T17:20:00Z',
+    reaction_counts: { like: 12, congrats: 1, celebrate: 3 },
+    viewer_reactions: [],
+    comment_count: 0,
+  },
+  {
+    id: 'post-fixture-4',
+    author_id: '00000000-0000-4000-8000-0000000000bb',
+    group_id: null,
+    post_type: 'update',
+    body: 'Coffee line at Huckleberry is short right now.',
+    media_refs: [],
+    visibility: 'metro',
+    audience_scope: 'group',
+    created_at: '2026-12-09T17:45:00Z',
+    reaction_counts: { like: 2, congrats: 0, celebrate: 0 },
+    viewer_reactions: [],
+    comment_count: 0,
+  },
+  {
+    id: 'post-fixture-5',
+    author_id: '00000000-0000-4000-8000-0000000000cc',
+    group_id: null,
+    post_type: 'update',
+    body: 'Porch session at my place Friday: two guitars, a cooler, and the good string lights. People I am connected with are welcome; bring a chair.',
+    media_refs: [],
+    visibility: 'connections',
+    audience_scope: 'connections',
+    created_at: '2026-12-09T18:05:00Z',
+    reaction_counts: { like: 3, congrats: 0, celebrate: 1 },
+    viewer_reactions: [],
+    comment_count: 0,
+  },
+  {
+    id: 'post-fixture-6',
+    author_id: '00000000-0000-4000-8000-0000000000aa',
+    group_id: null,
+    post_type: 'update',
+    body: 'Bridge sprints at dawn, thirty seconds on, ninety off. Filmed the last set so you can see the form we are after.',
+    media_refs: ['https://example.invalid/clips/bridge-sprints.mp4'],
+    visibility: 'metro',
+    audience_scope: 'group',
+    created_at: '2026-12-09T18:30:00Z',
+    reaction_counts: { like: 7, congrats: 0, celebrate: 2 },
+    viewer_reactions: [],
+    comment_count: 0,
+  },
+]

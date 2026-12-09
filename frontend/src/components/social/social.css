@@ -822,3 +822,195 @@
   font-size: var(--soc-text-caption);
   font-weight: 600;
 }
+
+/* ------------------------------------------------------------------
+   TW-1824: integrated formats — composer format choice, format
+   card variants, the repost chain and embed, follow affordances,
+   the feed/video tabs, and the local video surface. Tokens only.
+   ------------------------------------------------------------------ */
+
+.soc-feed__scope {
+  color: var(--soc-ink-dim);
+  font-size: var(--soc-text-caption);
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+
+.soc-feed__tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.soc-feed__tabs .soc-chip--filter {
+  text-decoration: none;
+}
+
+.soc-feed__tabs [aria-current='page'] {
+  background: var(--soc-action);
+  color: var(--soc-action-text);
+}
+
+.soc-composer__formats {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.soc-composer__count {
+  color: var(--soc-ink-dim);
+  font-size: var(--soc-text-caption);
+  margin: 6px 0 0;
+  text-align: right;
+}
+
+.soc-composer__video-slot {
+  border: 1px dashed var(--soc-line);
+  border-radius: var(--soc-radius-card);
+  padding: 12px;
+  margin-bottom: 12px;
+  text-align: center;
+}
+
+.soc-card--quick {
+  padding: 12px 16px;
+}
+
+.soc-card--quick .soc-card__body {
+  margin-bottom: 8px;
+}
+
+.soc-card__media video {
+  width: 100%;
+  border-radius: var(--soc-radius-card);
+  display: block;
+  margin-bottom: 12px;
+  background: var(--soc-medianoche);
+}
+
+.soc-card__chain {
+  color: var(--soc-ink-dim);
+  font-size: var(--soc-text-caption);
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+
+.soc-card__embed {
+  border: 1px solid var(--soc-line);
+  border-radius: var(--soc-radius-card);
+  padding: 12px;
+  margin-bottom: 12px;
+  background: var(--soc-canvas);
+}
+
+.soc-card__embed-author {
+  font-weight: 700;
+  margin: 0 0 4px;
+}
+
+.soc-card__embed .soc-card__body {
+  margin-bottom: 0;
+}
+
+.soc-card__follow {
+  margin-left: auto;
+  flex: none;
+}
+
+.soc-video__scope {
+  color: var(--soc-ink-dim);
+  font-size: var(--soc-text-caption);
+  font-weight: 600;
+  margin: 0 0 4px;
+}
+
+.soc-video__scroller {
+  height: 78dvh;
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  border-radius: var(--soc-radius-card);
+  margin-top: 12px;
+}
+
+.soc-video__slide {
+  position: relative;
+  height: 78dvh;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  overflow: hidden;
+  background: var(--soc-medianoche);
+}
+
+.soc-video__player {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.soc-video__rail {
+  position: absolute;
+  right: 8px;
+  bottom: 88px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.soc-video__rail-btn {
+  background: var(--soc-panel);
+  color: var(--soc-ink);
+  border: 1px solid var(--soc-line);
+  border-radius: var(--soc-radius-pill);
+  cursor: pointer;
+  font-family: var(--soc-font-body);
+  font-size: var(--soc-text-caption);
+  font-weight: 600;
+  min-height: var(--soc-touch-min);
+  padding: 0 12px;
+}
+
+.soc-video__rail-btn[aria-pressed='true'] {
+  color: var(--soc-accent);
+}
+
+.soc-video__caption {
+  position: absolute;
+  left: 12px;
+  right: 84px;
+  bottom: 12px;
+  color: var(--soc-warm-white);
+}
+
+.soc-video__author {
+  font-weight: 700;
+  margin: 0 0 2px;
+}
+
+.soc-video__chain {
+  font-size: var(--soc-text-caption);
+  margin: 0 0 2px;
+  opacity: 0.85;
+}
+
+.soc-video__body {
+  margin: 0 0 2px;
+  overflow-wrap: anywhere;
+}
+
+.soc-video__meta {
+  font-size: var(--soc-text-caption);
+  margin: 0;
+  opacity: 0.85;
+}
+
+.soc-video__note {
+  color: var(--soc-ink-dim);
+  font-size: var(--soc-text-caption);
+  margin: 10px 0 0;
+}
+
+.soc-video__comments {
+  margin-top: 16px;
+}

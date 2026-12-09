@@ -47,10 +47,13 @@ describe('SocFeedScreen (TW-1823)', () => {
     // Like and comment counts ride the card.
     expect(within(card('post-fixture-1')).getByText('Like 4')).toBeInTheDocument()
     expect(within(card('post-fixture-1')).getByText('Comments 1')).toBeInTheDocument()
-    // My own post carries my name; other members stay generic until a
-    // public profile read exists (backend gap, TW-1823).
+    // My own post carries my name. Other members' names resolve
+    // through the public profile read (TW-1824: the fixture client
+    // implements the proposed contract, so Alex Rivera is named;
+    // against the live backend the name stays generic until Dre's
+    // endpoint lands).
     expect(within(card('post-fixture-2')).getByText('Jordan Reyes')).toBeInTheDocument()
-    expect(within(card('post-fixture-1')).getByText('A member')).toBeInTheDocument()
+    expect(within(card('post-fixture-1')).getByText('Alex Rivera')).toBeInTheDocument()
   })
 
   it('posts from the composer and the new card lands at the top of the feed', async () => {

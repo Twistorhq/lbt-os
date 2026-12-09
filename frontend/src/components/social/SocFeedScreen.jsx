@@ -8,18 +8,22 @@ import { liveFeedClient } from '../../lib/socialFeedClient'
 import './social.css'
 
 /**
- * SocFeedScreen (TW-1823): the Social home surface — a scrollable
- * card feed like the founder directed (Dec 9, 2026): composer on
- * top, post cards with like / comment / share, a notifications
- * bell, group entry points, and the nights-out listings rail, all
- * inside the TW-652 SocScreen shell and the --soc-* tokens.
+ * SocFeedScreen (TW-1823, integrated formats TW-1824): the Social
+ * home surface — one scrollable feed receiving every format the
+ * member can post (quick, update, video), post cards with like /
+ * comment / share / repost, a notifications bell, group entry
+ * points, a local members rail with follow buttons, and the
+ * nights-out listings rail, all inside the TW-652 SocScreen shell
+ * and the --soc-* tokens. The video tab crosses to the dedicated
+ * local video surface; it is the same app and the same posts.
  *
- * Data arrives through the TW-1823 client contract
- * (lib/socialFeedClient). Callers may inject a different client,
- * which is how tests and previews use the fixture-backed client;
- * the default is always the live contract, and a failed or
- * off-contract response renders the error state with a retry,
- * never fixture data.
+ * Data arrives through the client contract (lib/socialFeedClient).
+ * Callers may inject a different client, which is how tests and
+ * previews use the fixture-backed client; the default is always
+ * the live contract, and a failed or off-contract response renders
+ * the error state with a retry, never fixture data. Profiles and
+ * the member directory ride the TW-1824 proposed contracts: while
+ * they are not live, names stay generic and the rail says so.
  *
  * Prepared by Twistor Holdings LLC
  */
@@ -30,6 +34,11 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
   const [groups, setGroups] = useState([])
   const [listings, setListings] = useState([])
   const [posts, setPosts] = useState([])
+  const [profiles, setProfiles] = useState({})
+  const [membersState, setMembersState] = useState({
+    status: 'loading',
+    members: [],
+  })
   const [groupFilter, setGroupFilter] = useState(null)
   const [notifState, setNotifState] = useState({ status: 'loading', notifications: [] })
   const [notifOpen, setNotifOpen] = useState(false)
@@ -61,6 +70,34 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
     }
   }, [client])
 
+  const loadProfiles = useCallback(
+    async (feed) => {
+      if (!client.fetchProfile) return
+      const ids = [
+        ...new Set(
+          feed.flatMap((p) =>
+            p.repostOf ? [p.authorId, p.repostOf.authorId] : [p.authorId],
+          ),
+        ),
+      ]
+      const found = {}
+      await Promise.all(
+        ids.map(async (id) => {
+          try {
+            const res = await client.fetchProfile(id)
+            if (res.status === 'ready' && res.profile) {
+              found[id] = res.profile
+            }
+          } catch {
+            // A failed profile read leaves the generic label.
+          }
+        }),
+      )
+      setProfiles((prev) => ({ ...prev, ...found }))
+    },
+    [client],
+  )
+
   useEffect(() => {
     let live = true
     ;(async () => {
@@ -77,8 +114,26 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
         setGroups(groupList || [])
         setListings(listingList || [])
         setState({ status: 'ready' })
+        loadProfiles(feed)
       } catch {
         if (live) setState({ status: 'error' })
+      }
+      if (client.fetchLocalMembers) {
+        try {
+          const members = await client.fetchLocalMembers()
+          if (live) {
+            setMembersState(members)
+            if (members.status === 'ready') {
+              setProfiles((prev) => {
+                const next = { ...prev }
+                for (const m of members.members) next[m.userId] = m
+                return next
+              })
+            }
+          }
+        } catch {
+          if (live) setMembersState({ status: 'error', members: [] })
+        }
       }
       try {
         const notifs = await client.fetchNotifications()
@@ -105,13 +160,60 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
       ? notifState.notifications.filter((n) => !n.read).length
       : 0
 
-  async function handlePost({ body, groupId }) {
-    const post = await client.createPost({ body, groupId })
+  async function handlePost({ body, groupId, mediaRefs = [] }) {
+    const post = await client.createPost({ body, groupId, mediaRefs })
     if (!groupId || groupFilter === groupId) {
       setPosts((prev) => [post, ...prev])
     }
     if (groupFilter && groupId !== groupFilter) {
       await loadFeed(groupFilter)
+    }
+  }
+
+  function handleReposted(repost) {
+    // A repost is a metro post by the viewer: it belongs at the top
+    // of the unfiltered feed, exactly where the fan-out puts it on
+    // every follower's timeline.
+    if (!groupFilter) {
+      setPosts((prev) =>
+        prev.some((p) => p.id === repost.id) ? prev : [repost, ...prev],
+      )
+    }
+  }
+
+  async function handleProfileUpdated(profile) {
+    if (!profile) return
+    setProfiles((prev) => ({ ...prev, [profile.userId]: profile }))
+    setMembersState((prev) =>
+      prev.status === 'ready'
+        ? {
+            ...prev,
+            members: prev.members.map((m) =>
+              m.userId === profile.userId ? profile : m,
+            ),
+          }
+        : prev,
+    )
+    // Following changes what the feed serves (connections posts,
+    // repost fan-out), so the feed reloads behind the new state.
+    try {
+      await loadFeed(groupFilter)
+    } catch {
+      // Keep the current feed on a reload failure.
+    }
+  }
+
+  async function handleRailFollow(member) {
+    const following = member.viewerFollowing === true
+    try {
+      const result = following
+        ? await client.unfollowMember(member.userId)
+        : await client.followMember(member.userId)
+      if (result.status === 'ready' && result.profile) {
+        await handleProfileUpdated(result.profile)
+      }
+    } catch {
+      // A failed follow keeps the current state; the member retries.
     }
   }
 
@@ -151,6 +253,15 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
 
   return (
     <SocScreen title={s.title}>
+      <p className="soc-feed__scope">{s.scopeLocal}</p>
+      <nav className="soc-feed__tabs" aria-label={s.title}>
+        <span className="soc-chip soc-chip--filter" aria-current="page">
+          {s.feedTab}
+        </span>
+        <a className="soc-chip soc-chip--filter" href="/social/video">
+          {s.videoTab}
+        </a>
+      </nav>
       <div className="soc-feed__toolbar">
         <button
           type="button"
@@ -197,7 +308,12 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
 
       {state.status === 'ready' ? (
         <div>
-          <SocComposer locale={locale} groups={groups} onPost={handlePost} />
+          <SocComposer
+            locale={locale}
+            groups={groups}
+            client={client}
+            onPost={handlePost}
+          />
 
           {myGroups.length > 0 ? (
             <div className="soc-feed__chips" role="group" aria-label={s.groupsTitle}>
@@ -237,8 +353,11 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
                   post={post}
                   me={me}
                   groupName={post.groupId ? groupNameById.get(post.groupId) : null}
+                  profiles={profiles}
                   client={client}
                   onPostUpdated={handlePostUpdated}
+                  onReposted={handleReposted}
+                  onProfileUpdated={handleProfileUpdated}
                 />
               ))}
             </div>
@@ -282,6 +401,44 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
               ) : null}
             </section>
           ) : null}
+
+          <section className="soc-feed__rail" aria-label={s.membersTitle}>
+            <h2 className="soc-section-title">{s.membersTitle}</h2>
+            {membersState.status === 'not-live' ? (
+              <p className="soc-body">{s.membersNotLive}</p>
+            ) : membersState.status === 'ready' &&
+              membersState.members.length === 0 ? (
+              <p className="soc-body">{s.membersNotLive}</p>
+            ) : (
+              <ul className="soc-feed__groups">
+                {membersState.members.map((m) => (
+                  <li key={m.userId} className="soc-group-row">
+                    <div>
+                      <p className="soc-group-row__name">{m.displayName}</p>
+                      <p className="soc-group-row__meta">
+                        {fill(s.memberFollowers, { count: m.followerCount })}
+                      </p>
+                      {m.bio ? (
+                        <p className="soc-group-row__desc">{m.bio}</p>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      className={
+                        m.viewerFollowing
+                          ? 'soc-btn soc-btn--text'
+                          : 'soc-btn soc-btn--primary'
+                      }
+                      aria-pressed={m.viewerFollowing === true}
+                      onClick={() => handleRailFollow(m)}
+                    >
+                      {m.viewerFollowing ? s.following : s.follow}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
 
           <section className="soc-feed__rail" aria-label={s.nightsTitle}>
             <h2 className="soc-section-title">{s.nightsTitle}</h2>

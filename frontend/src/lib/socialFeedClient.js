@@ -1,5 +1,5 @@
 /**
- * Feed client (TW-1823).
+ * Feed client (TW-1823, extended TW-1824).
  *
  * The live path to the Social feed surface: the shared api client
  * (base /api/v1, Clerk token already injected by api.js) against the
@@ -14,11 +14,24 @@
  * error. The moment the endpoint lands, the same call returns the
  * normalized list with no UI change.
  *
+ * TW-1824 additions ride the same rule. Repost (POST
+ * /social/posts/{id}/repost), the public profile read (GET
+ * /social/profiles/{id}), follow / unfollow (POST / DELETE
+ * /social/profiles/{id}/follow), the local member directory (GET
+ * /social/profiles/local), and media upload (POST /social/media)
+ * are proposed contracts for Dre's parallel backend build; each
+ * live call maps a 404 to a typed NOT_LIVE result and the surfaces
+ * say so, never faking the action. Format is NOT sent on post
+ * create: the backend accepts post_type 'update' from members, and
+ * format is the presentation contract in lib/socialFeed.
+ *
  * Prepared by Twistor Holdings LLC
  */
 import api from './api'
 import {
   FIXTURE_FEED,
+  FIXTURE_FORMAT_POSTS,
+  FIXTURE_MEMBERS,
   normalizeComment,
   normalizeComments,
   normalizeFeed,
@@ -26,17 +39,33 @@ import {
   normalizeListings,
   normalizeNotifications,
   normalizePost,
+  normalizeProfile,
+  normalizeProfiles,
 } from './socialFeed'
 
 export const FEED_PATH = '/social/feed'
 export const POSTS_PATH = '/social/posts'
 export const GROUPS_PATH = '/social/groups'
 export const LISTINGS_PATH = '/social/listings'
+export const PROFILES_PATH = '/social/profiles'
 export const MY_PROFILE_PATH = '/social/profiles/me'
 export const NOTIFICATIONS_PATH = '/social/notifications'
+export const MEDIA_PATH = '/social/media'
 
 function offContract(what) {
   return new Error(`${what} response did not match the TW-1823 contract`)
+}
+
+function isNotFound(err) {
+  return Boolean(err && err.response && err.response.status === 404)
+}
+
+/** A typed error surfaces can recognize as "endpoint not live yet". */
+export function notLiveError(what) {
+  const err = new Error(`${what} is not live yet`)
+  err.code = 'NOT_LIVE'
+  err.notLive = true
+  return err
 }
 
 export async function fetchFeed(client = api, { groupId = null } = {}) {
@@ -47,10 +76,31 @@ export async function fetchFeed(client = api, { groupId = null } = {}) {
   return feed
 }
 
-export async function createPost(client = api, { body, groupId = null }) {
+/** The local video surface's feed: video-format posts, newest first. */
+export async function fetchVideoFeed(client = api) {
+  const feed = await fetchFeed(client)
+  return feed.filter((p) => p.format === 'video')
+}
+
+export async function createPost(
+  client = api,
+  { body, groupId = null, mediaRefs = [] },
+) {
   const payload = groupId
-    ? { body, group_id: groupId, visibility: 'group', audience_scope: 'group' }
-    : { body, group_id: null, visibility: 'metro', audience_scope: 'group' }
+    ? {
+        body,
+        group_id: groupId,
+        media_refs: mediaRefs,
+        visibility: 'group',
+        audience_scope: 'group',
+      }
+    : {
+        body,
+        group_id: null,
+        media_refs: mediaRefs,
+        visibility: 'metro',
+        audience_scope: 'group',
+      }
   const response = await client.post(POSTS_PATH, payload)
   const post = normalizePost(response.data)
   if (!post) throw offContract('post create')
@@ -125,7 +175,7 @@ export async function fetchNotifications(client = api) {
     if (!notifications) throw offContract('notifications')
     return { status: 'ready', notifications }
   } catch (err) {
-    if (err && err.response && err.response.status === 404) {
+    if (isNotFound(err)) {
       return { status: 'not-live', notifications: [] }
     }
     throw err
@@ -133,12 +183,107 @@ export async function fetchNotifications(client = api) {
 }
 
 /**
+ * Public profile read (proposed, TW-1824). Same NOT_LIVE typing as
+ * the notifications inbox: { status: 'ready', profile } or
+ * { status: 'not-live', profile: null }.
+ */
+export async function fetchProfile(client = api, userId) {
+  try {
+    const response = await client.get(`${PROFILES_PATH}/${userId}`)
+    const profile = normalizeProfile(response.data)
+    if (!profile) throw offContract('profile')
+    return { status: 'ready', profile }
+  } catch (err) {
+    if (isNotFound(err)) return { status: 'not-live', profile: null }
+    throw err
+  }
+}
+
+/** The local member directory (proposed, TW-1824). */
+export async function fetchLocalMembers(client = api) {
+  try {
+    const response = await client.get(`${PROFILES_PATH}/local`)
+    const members = normalizeProfiles(response.data)
+    if (!members) throw offContract('local members')
+    return { status: 'ready', members }
+  } catch (err) {
+    if (isNotFound(err)) return { status: 'not-live', members: [] }
+    throw err
+  }
+}
+
+async function setFollow(client, userId, follow) {
+  try {
+    if (follow) {
+      await client.post(`${PROFILES_PATH}/${userId}/follow`, {})
+    } else {
+      await client.delete(`${PROFILES_PATH}/${userId}/follow`)
+    }
+  } catch (err) {
+    if (isNotFound(err)) return { status: 'not-live', profile: null }
+    throw err
+  }
+  return fetchProfile(client, userId)
+}
+
+export async function followMember(client = api, userId) {
+  return setFollow(client, userId, true)
+}
+
+export async function unfollowMember(client = api, userId) {
+  return setFollow(client, userId, false)
+}
+
+/**
+ * Repost with follower fan-out (proposed, TW-1824). On success the
+ * server has created the repost AND pushed it onto the feeds of
+ * everyone who follows the viewer; the client just renders what
+ * comes back. 404 maps to NOT_LIVE like every other gap.
+ */
+export async function repostPost(client = api, postId) {
+  try {
+    const response = await client.post(`${POSTS_PATH}/${postId}/repost`, {})
+    const post = normalizePost(response.data)
+    if (!post) throw offContract('repost')
+    return { status: 'ready', post }
+  } catch (err) {
+    if (isNotFound(err)) return { status: 'not-live', post: null }
+    throw err
+  }
+}
+
+/**
+ * Media upload (proposed, TW-1824): one file in, one media ref out,
+ * the ref the posts contract already accepts in media_refs. While
+ * the endpoint is missing this throws a NOT_LIVE error so the
+ * composer can say uploads are not live instead of faking an
+ * attachment.
+ */
+export async function uploadMedia(client = api, file) {
+  const form = new FormData()
+  form.append('file', file)
+  try {
+    const response = await client.post(MEDIA_PATH, form)
+    const ref =
+      response.data && typeof response.data.ref === 'string'
+        ? response.data.ref
+        : null
+    if (!ref) throw offContract('media upload')
+    return ref
+  } catch (err) {
+    if (isNotFound(err)) throw notLiveError('Media upload')
+    throw err
+  }
+}
+
+/**
  * The live client as one injectable object, the shape every feed
- * component consumes. Tests and previews inject
- * createFixtureFeedClient() instead; the default is always this.
+ * component consumes. Tests and previews inject a fixture-backed
+ * client instead; the default is always this.
  */
 export const liveFeedClient = {
   fetchFeed: (opts) => fetchFeed(api, opts),
+  fetchVideoFeed: () => fetchVideoFeed(api),
   createPost: (args) => createPost(api, args),
   fetchComments: (postId) => fetchComments(api, postId),
   createComment: (postId, body) => createComment(api, postId, body),
@@ -149,6 +294,12 @@ export const liveFeedClient = {
   fetchListings: () => fetchListings(api),
   fetchMyProfile: () => fetchMyProfile(api),
   fetchNotifications: () => fetchNotifications(api),
+  fetchProfile: (userId) => fetchProfile(api, userId),
+  fetchLocalMembers: () => fetchLocalMembers(api),
+  followMember: (userId) => followMember(api, userId),
+  unfollowMember: (userId) => unfollowMember(api, userId),
+  repostPost: (postId) => repostPost(api, postId),
+  uploadMedia: (file) => uploadMedia(api, file),
   async markAllNotificationsRead() {
     await api.post(`${NOTIFICATIONS_PATH}/read-all`, {})
     return fetchNotifications(api)
@@ -156,15 +307,42 @@ export const liveFeedClient = {
 }
 
 /**
- * Explicit fixture-backed client for tests and previews. Implements
- * the whole feed surface in memory against the FIXTURE_FEED wire
- * payloads, including the proposed notifications contract, so the
- * member flow can be exercised end to end before every backend gap
- * closes. Production wiring never uses this client.
+ * The fixture backend (TW-1824): one shared in-memory Social world
+ * in the exact backend wire shapes — members, a follow graph, posts
+ * (including reposts), comments, groups, per-member notifications.
+ * Several fixture clients can view the same backend as different
+ * members, which is what makes the repost fan-out and the follow
+ * effect provable: an action by one member changes what another
+ * member's feed serves.
+ *
+ * Feed rule, the fan-out contract in miniature. A post reaches
+ * member M's feed when:
+ *  - it is a repost and M is the reposter or follows the reposter
+ *    (the TikTok fan-out: a repost lands on every follower's
+ *    timeline, whatever container the original lives in), or
+ *  - it is a group post and M is an active member of the group, or
+ *  - it is a connections post and M is the author or follows the
+ *    author, or
+ *  - it is a metro post (the member's local ecosystem).
+ * Group membership in the fixture is stated for the default viewer
+ * (the TW-1823 groups carry his membership); other viewers are in
+ * no fixture group. Reaction state is shared across viewers in the
+ * fixture (a fixture-only simplification; the wire counts are what
+ * the proofs assert on).
  */
-export function createFixtureFeedClient() {
-  const state = {
-    posts: FIXTURE_FEED.posts.map((p) => ({ ...p })),
+export function createFixtureBackend() {
+  const members = Object.fromEntries(
+    FIXTURE_MEMBERS.map((m) => [m.user_id, { ...m }]),
+  )
+  const meId = FIXTURE_FEED.me.user_id
+  const idOf = (suffix) =>
+    FIXTURE_MEMBERS.find((m) => m.user_id.endsWith(suffix)).user_id
+  return {
+    members,
+    posts: [
+      ...FIXTURE_FORMAT_POSTS.map((p) => ({ ...p })),
+      ...FIXTURE_FEED.posts.map((p) => ({ ...p })),
+    ],
     comments: Object.fromEntries(
       Object.entries(FIXTURE_FEED.comments).map(([k, v]) => [
         k,
@@ -172,35 +350,115 @@ export function createFixtureFeedClient() {
       ]),
     ),
     groups: FIXTURE_FEED.groups.map((g) => ({ ...g })),
-    notifications: FIXTURE_FEED.notifications.map((n) => ({ ...n })),
+    notificationsByMember: {
+      [meId]: FIXTURE_FEED.notifications.map((n) => ({ ...n })),
+      [idOf('bb')]: [
+        {
+          id: 'notif-fixture-bb-1',
+          kind: 'like',
+          text: 'A member liked your post.',
+          post_id: 'post-fixture-4',
+          created_at: '2026-12-09T17:50:00Z',
+          read: false,
+        },
+      ],
+    },
+    follows: {
+      [meId]: new Set([idOf('aa')]),
+      [idOf('aa')]: new Set(),
+      [idOf('bb')]: new Set([meId]),
+      [idOf('cc')]: new Set(),
+    },
     seq: 0,
   }
-  const nextId = (prefix) => `${prefix}-fixture-new-${(state.seq += 1)}`
+}
+
+/**
+ * Explicit fixture-backed client for tests and previews. Implements
+ * the whole feed surface in memory against the fixture backend,
+ * including the TW-1824 proposed contracts (repost fan-out, profile
+ * read, follows, media upload, local members), so the member flow
+ * can be exercised end to end before every backend gap closes.
+ * Production wiring never uses this client.
+ */
+export function createFixtureFeedClient(
+  backend = createFixtureBackend(),
+  memberId = FIXTURE_FEED.me.user_id,
+) {
+  const nextId = (prefix) => `${prefix}-fixture-new-${(backend.seq += 1)}`
   const now = () => new Date().toISOString()
+  const myFollows = () => backend.follows[memberId] || new Set()
+
+  function isActiveGroupMember(groupId) {
+    if (memberId !== FIXTURE_FEED.me.user_id) return false
+    const g = backend.groups.find((row) => row.id === groupId)
+    return Boolean(g) && g.viewer_membership_status === 'active'
+  }
+
+  function visibleInFeed(post) {
+    if (post.repost_of_id) {
+      return post.author_id === memberId || myFollows().has(post.author_id)
+    }
+    if (post.group_id) return isActiveGroupMember(post.group_id)
+    if (post.visibility === 'connections') {
+      return post.author_id === memberId || myFollows().has(post.author_id)
+    }
+    return true
+  }
 
   function postOut(post) {
-    const comments = state.comments[post.id] || []
-    return {
+    const comments = backend.comments[post.id] || []
+    const reposts = backend.posts.filter((p) => p.repost_of_id === post.id)
+    const out = {
       ...post,
       comment_count: comments.filter((c) => c.status === 'published').length,
+      repost_count: reposts.length,
+      viewer_reposted: reposts.some((p) => p.author_id === memberId),
+    }
+    if (post.repost_of_id) {
+      const original = backend.posts.find((p) => p.id === post.repost_of_id)
+      if (original) {
+        out.repost_of = postOut(original)
+        out.reposted_by_id = post.author_id
+        const reposter = backend.members[post.author_id]
+        out.reposted_by_name = reposter ? reposter.display_name : null
+      }
+    }
+    return out
+  }
+
+  function profileOut(member) {
+    const followerCount = Object.values(backend.follows).filter((set) =>
+      set.has(member.user_id),
+    ).length
+    return {
+      ...member,
+      follower_count: followerCount,
+      following_count: (backend.follows[member.user_id] || new Set()).size,
+      viewer_following: myFollows().has(member.user_id),
     }
   }
 
+  async function fetchFeedImpl({ groupId = null } = {}) {
+    let rows = backend.posts.filter(visibleInFeed)
+    if (groupId) rows = rows.filter((p) => p.group_id === groupId)
+    return normalizeFeed(rows.map(postOut))
+  }
+
   return {
-    async fetchFeed({ groupId = null } = {}) {
-      const rows = groupId
-        ? state.posts.filter((p) => p.group_id === groupId)
-        : state.posts
-      return normalizeFeed(rows.map(postOut))
+    fetchFeed: fetchFeedImpl,
+    async fetchVideoFeed() {
+      const feed = await fetchFeedImpl()
+      return feed.filter((p) => p.format === 'video')
     },
-    async createPost({ body, groupId = null }) {
+    async createPost({ body, groupId = null, mediaRefs = [] }) {
       const post = {
         id: nextId('post'),
-        author_id: FIXTURE_FEED.me.user_id,
+        author_id: memberId,
         group_id: groupId,
         post_type: 'update',
         body,
-        media_refs: [],
+        media_refs: mediaRefs,
         visibility: groupId ? 'group' : 'metro',
         audience_scope: 'group',
         created_at: now(),
@@ -208,27 +466,27 @@ export function createFixtureFeedClient() {
         viewer_reactions: [],
         comment_count: 0,
       }
-      state.posts = [post, ...state.posts]
+      backend.posts = [post, ...backend.posts]
       return normalizePost(postOut(post))
     },
     async fetchComments(postId) {
-      return normalizeComments(state.comments[postId] || [])
+      return normalizeComments(backend.comments[postId] || [])
     },
     async createComment(postId, body) {
       const comment = {
         id: nextId('comment'),
         post_id: postId,
-        author_id: FIXTURE_FEED.me.user_id,
+        author_id: memberId,
         body,
         status: 'published',
         screening_verdict: 'clean',
         created_at: now(),
       }
-      state.comments[postId] = [...(state.comments[postId] || []), comment]
+      backend.comments[postId] = [...(backend.comments[postId] || []), comment]
       return normalizeComment(comment)
     },
     async addReaction(postId, kind) {
-      const post = state.posts.find((p) => p.id === postId)
+      const post = backend.posts.find((p) => p.id === postId)
       if (!post.viewer_reactions.includes(kind)) {
         post.viewer_reactions = [...post.viewer_reactions, kind]
         post.reaction_counts = {
@@ -239,7 +497,7 @@ export function createFixtureFeedClient() {
       return normalizePost(postOut(post))
     },
     async removeReaction(postId, kind) {
-      const post = state.posts.find((p) => p.id === postId)
+      const post = backend.posts.find((p) => p.id === postId)
       if (post.viewer_reactions.includes(kind)) {
         post.viewer_reactions = post.viewer_reactions.filter((k) => k !== kind)
         post.reaction_counts = {
@@ -250,10 +508,10 @@ export function createFixtureFeedClient() {
       return normalizePost(postOut(post))
     },
     async fetchGroups() {
-      return normalizeGroups(state.groups)
+      return normalizeGroups(backend.groups)
     },
     async joinGroup(groupId) {
-      state.groups = state.groups.map((g) =>
+      backend.groups = backend.groups.map((g) =>
         g.id === groupId
           ? {
               ...g,
@@ -263,29 +521,104 @@ export function createFixtureFeedClient() {
             }
           : g,
       )
-      return normalizeGroups(state.groups)
+      return normalizeGroups(backend.groups)
     },
     async fetchListings() {
       return normalizeListings(FIXTURE_FEED.listings)
     },
     async fetchMyProfile() {
+      const me = backend.members[memberId]
       return {
-        userId: FIXTURE_FEED.me.user_id,
-        displayName: FIXTURE_FEED.me.display_name,
+        userId: memberId,
+        displayName: me ? me.display_name : '',
       }
     },
     async fetchNotifications() {
       return {
         status: 'ready',
-        notifications: normalizeNotifications(state.notifications),
+        notifications: normalizeNotifications(
+          backend.notificationsByMember[memberId] || [],
+        ),
       }
     },
     async markAllNotificationsRead() {
-      state.notifications = state.notifications.map((n) => ({ ...n, read: true }))
+      const rows = backend.notificationsByMember[memberId] || []
+      backend.notificationsByMember[memberId] = rows.map((n) => ({
+        ...n,
+        read: true,
+      }))
       return {
         status: 'ready',
-        notifications: normalizeNotifications(state.notifications),
+        notifications: normalizeNotifications(
+          backend.notificationsByMember[memberId],
+        ),
       }
+    },
+    async fetchProfile(userId) {
+      const member = backend.members[userId]
+      if (!member) return { status: 'not-live', profile: null }
+      return { status: 'ready', profile: normalizeProfile(profileOut(member)) }
+    },
+    async fetchLocalMembers() {
+      const members = Object.values(backend.members)
+        .filter((m) => m.user_id !== memberId)
+        .map((m) => profileOut(m))
+      return { status: 'ready', members: normalizeProfiles(members) }
+    },
+    async followMember(userId) {
+      if (!backend.follows[memberId]) backend.follows[memberId] = new Set()
+      backend.follows[memberId].add(userId)
+      const member = backend.members[userId]
+      return {
+        status: 'ready',
+        profile: member ? normalizeProfile(profileOut(member)) : null,
+      }
+    },
+    async unfollowMember(userId) {
+      if (backend.follows[memberId]) backend.follows[memberId].delete(userId)
+      const member = backend.members[userId]
+      return {
+        status: 'ready',
+        profile: member ? normalizeProfile(profileOut(member)) : null,
+      }
+    },
+    async repostPost(postId) {
+      const target = backend.posts.find((p) => p.id === postId)
+      if (!target) return { status: 'not-live', post: null }
+      const carriedId = target.repost_of_id || target.id
+      const existing = backend.posts.find(
+        (p) => p.repost_of_id === carriedId && p.author_id === memberId,
+      )
+      if (existing) {
+        return { status: 'ready', post: normalizePost(postOut(existing)) }
+      }
+      const repost = {
+        id: nextId('repost'),
+        author_id: memberId,
+        group_id: null,
+        post_type: 'update',
+        body: '',
+        media_refs: [],
+        visibility: 'metro',
+        audience_scope: 'group',
+        created_at: now(),
+        reaction_counts: { like: 0, congrats: 0, celebrate: 0 },
+        viewer_reactions: [],
+        comment_count: 0,
+        repost_of_id: carriedId,
+      }
+      backend.posts = [repost, ...backend.posts]
+      return { status: 'ready', post: normalizePost(postOut(repost)) }
+    },
+    async uploadMedia(file) {
+      const name = (file && file.name) || ''
+      if (/\.(mp4|webm|mov|m4v)$/i.test(name)) {
+        return `https://example.invalid/uploads/${name}`
+      }
+      if (/\.(png|jpe?g|gif|webp|avif)$/i.test(name)) {
+        return `https://example.invalid/uploads/${name}`
+      }
+      throw new Error('unsupported media file')
     },
   }
 }
