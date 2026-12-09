@@ -153,10 +153,16 @@ describe('SocFeedScreen (TW-1823)', () => {
 
   it('lists nights out with their source attribution', async () => {
     renderFeed()
+    // TW-1826: the desktop shell carries the same listing in the
+    // Tonight row, the Your nights rail, and Happening near you —
+    // the repetition is the design, so the queries are plural. The
+    // attribution rides the Tonight card and the Happening row.
     expect(
-      await screen.findByText('Winter Lights at the Botanic Gardens'),
-    ).toBeInTheDocument()
-    expect(screen.getByText('Listed by Denver Botanic Gardens')).toBeInTheDocument()
+      (await screen.findAllByText('Winter Lights at the Botanic Gardens')).length,
+    ).toBeGreaterThan(0)
+    expect(
+      screen.getAllByText('Listed by Denver Botanic Gardens').length,
+    ).toBeGreaterThan(0)
   })
 
   it('says honestly that notifications are not live when the backend has no inbox', async () => {

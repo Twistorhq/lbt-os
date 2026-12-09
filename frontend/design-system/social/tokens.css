@@ -115,6 +115,7 @@
   --soc-action-text: #f5f2ea;
   --soc-accent: #4a2fd6;          /* links, active states */
   --soc-chip-bg: rgba(74, 47, 214, 0.08);
+  --soc-shadow-pop: rgba(26, 23, 18, 0.22); /* floating panels on paper */
 
   /* Standing (rewards catalog): Ledger Gold is the currency metal.
      Standing is shown in gold so it never borrows a safety color. */
@@ -158,6 +159,7 @@
   --soc-action-text: #f5f2ea;
   --soc-accent: #b9a8ff;          /* Violet Mist */
   --soc-chip-bg: rgba(185, 168, 255, 0.12);
+  --soc-shadow-pop: rgba(0, 0, 0, 0.5); /* floating panels on near-black */
 
   --soc-standing: #f2b33d;        /* Chinola: tier text on near-black */
   --soc-standing-fill: #c9a24b;   /* Ledger Gold holds across schemes */

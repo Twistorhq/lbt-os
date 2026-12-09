@@ -1,21 +1,33 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import SocScreen from './SocScreen'
+import SocShell, { initialsOf } from './SocShell'
 import SocComposer from './SocComposer'
 import SocPostCard from './SocPostCard'
 import SocNotificationsPanel from './SocNotificationsPanel'
+import SocTonightRow, { formatListingWhen } from './SocTonightRow'
+import SocSafetyCard from './SocSafetyCard'
 import { fill, getStrings } from './strings'
 import { liveFeedClient } from '../../lib/socialFeedClient'
 import './social.css'
 
 /**
- * SocFeedScreen (TW-1823, integrated formats TW-1824): the Social
- * home surface — one scrollable feed receiving every format the
- * member can post (quick, update, video), post cards with like /
- * comment / share / repost, a notifications bell, group entry
- * points, a local members rail with follow buttons, and the
- * nights-out listings rail, all inside the TW-652 SocScreen shell
- * and the --soc-* tokens. The video tab crosses to the dedicated
- * local video surface; it is the same app and the same posts.
+ * SocFeedScreen (TW-1823, integrated formats TW-1824, desktop
+ * shell TW-1826): the Social home surface — one scrollable feed
+ * receiving every format the member can post (quick, update,
+ * video), post cards with like / comment / share / repost, a
+ * notifications bell, group entry points, a local members rail
+ * with follow buttons, and the nights-out listings rail, inside
+ * the TW-652 SocScreen shell and the --soc-* tokens. The video tab
+ * crosses to the dedicated local video surface; it is the same app
+ * and the same posts.
+ *
+ * TW-1826 wraps the surface in SocShell: a top bar and, at desktop
+ * widths, left and right rails. The rails are the same sections
+ * this screen always carried (groups, local members, nights) —
+ * same state, same handlers, relocated, never forked — plus the
+ * member card, the Tonight row in the center column, and the
+ * safety card. Below the desktop breakpoint the shell stacks to
+ * the single column, center first.
  *
  * Data arrives through the client contract (lib/socialFeedClient).
  * Callers may inject a different client, which is how tests and
@@ -255,236 +267,339 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
   const myGroups = groups.filter((g) => g.viewerMembershipStatus === 'active')
   const discoverGroups = groups.filter((g) => g.viewerMembershipStatus !== 'active')
 
-  return (
-    <SocScreen title={s.title}>
-      <p className="soc-feed__scope">{s.scopeLocal}</p>
-      <nav className="soc-feed__tabs" aria-label={s.title}>
-        <span className="soc-chip soc-chip--filter" aria-current="page">
-          {s.feedTab}
-        </span>
-        <a className="soc-chip soc-chip--filter" href="/social/video">
-          {s.videoTab}
-        </a>
-      </nav>
-      <div className="soc-feed__toolbar">
-        <button
-          type="button"
-          className="soc-btn soc-btn--text soc-feed__bell"
-          aria-label={s.notifications}
-          aria-expanded={notifOpen}
-          onClick={() => setNotifOpen((v) => !v)}
-        >
-          {s.notifications}
-          {unreadCount > 0 ? (
-            <span className="soc-feed__badge" data-testid="notif-badge">
-              {unreadCount}
+  // TW-1826 rails: the sections this screen always carried, moved
+  // into the shell's columns. Same state, same handlers.
+  const leftRail =
+    state.status === 'ready' ? (
+      <>
+        {me ? (
+          <section className="soc-member-card" aria-label={me.displayName}>
+            <span className="soc-member-card__avatar" aria-hidden="true">
+              {initialsOf(me.displayName)}
             </span>
-          ) : null}
-        </button>
-      </div>
+            <p className="soc-member-card__name">{me.displayName}</p>
+            {(() => {
+              const meta = [
+                me.homeMetro
+                  ? fill(s.shellMetroLine, {
+                      metro:
+                        me.homeMetro.charAt(0).toUpperCase() + me.homeMetro.slice(1),
+                    })
+                  : '',
+                typeof me.followerCount === 'number'
+                  ? fill(s.memberFollowers, { count: me.followerCount })
+                  : '',
+                typeof me.followingCount === 'number'
+                  ? fill(s.shellFollowingCount, { count: me.followingCount })
+                  : '',
+              ].filter(Boolean)
+              return meta.length > 0 ? (
+                <p className="soc-member-card__meta">{meta.join(' · ')}</p>
+              ) : null
+            })()}
+            {me.bio ? <p className="soc-member-card__bio">{me.bio}</p> : null}
+          </section>
+        ) : null}
 
-      {notifOpen ? (
-        <SocNotificationsPanel
-          locale={locale}
-          state={notifState}
-          onClose={() => setNotifOpen(false)}
-          onMarkAllRead={handleMarkAllRead}
-        />
-      ) : null}
+        <nav className="soc-rail-nav" aria-label={s.shellShortcuts}>
+          <h2 className="soc-section-title">{s.shellShortcuts}</h2>
+          <ul className="soc-rail-nav__list">
+            <li>
+              <a href="#soc-people">{s.membersTitle}</a>
+            </li>
+            <li>
+              <a href="#soc-groups">{s.groupsTitle}</a>
+            </li>
+            <li>
+              <a href="/social/video">{s.videoTitle}</a>
+            </li>
+            <li>
+              <a href="#soc-safety">{s.safetyCardTitle}</a>
+            </li>
+          </ul>
+        </nav>
 
-      {state.status === 'loading' ? (
-        <p className="soc-body" role="status">
-          {s.loading}
-        </p>
-      ) : null}
-
-      {state.status === 'error' ? (
-        <section aria-labelledby="soc-feed-error-title">
-          <h2 id="soc-feed-error-title" className="soc-section-title">
-            {s.errorTitle}
-          </h2>
-          <p className="soc-body">{s.errorBody}</p>
-          <button type="button" className="soc-btn soc-btn--primary" onClick={load}>
-            {s.retry}
-          </button>
-        </section>
-      ) : null}
-
-      {state.status === 'ready' ? (
-        <div>
-          <SocComposer
-            locale={locale}
-            groups={groups}
-            client={client}
-            onPost={handlePost}
-          />
-
-          {myGroups.length > 0 ? (
-            <div className="soc-feed__chips" role="group" aria-label={s.groupsTitle}>
-              <button
-                type="button"
-                className="soc-chip soc-chip--filter"
-                aria-pressed={groupFilter === null}
-                onClick={() => selectFilter(null)}
-              >
-                {s.metroTag}
-              </button>
-              {myGroups.map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  className="soc-chip soc-chip--filter"
-                  aria-pressed={groupFilter === g.id}
-                  onClick={() => selectFilter(g.id)}
-                >
-                  {g.name}
-                </button>
-              ))}
-            </div>
-          ) : null}
-
-          {posts.length === 0 ? (
-            <section className="soc-feed__empty">
-              <h2 className="soc-section-title">{s.emptyTitle}</h2>
-              <p className="soc-body">{s.emptyBody}</p>
-            </section>
+        <section className="soc-feed__rail" id="soc-groups" aria-label={s.groupsTitle}>
+          <h2 className="soc-section-title">{s.groupsTitle}</h2>
+          {groups.length === 0 ? (
+            <p className="soc-body">{s.groupsEmpty}</p>
           ) : (
-            <div className="soc-feed__list">
-              {posts.map((post) => (
-                <SocPostCard
-                  key={post.id}
-                  locale={locale}
-                  post={post}
-                  me={me}
-                  groupName={post.groupId ? groupNameById.get(post.groupId) : null}
-                  profiles={profiles}
-                  client={client}
-                  onPostUpdated={handlePostUpdated}
-                  onReposted={handleReposted}
-                  onProfileUpdated={handleProfileUpdated}
-                />
-              ))}
-            </div>
-          )}
-
-          {groups.length > 0 ? (
-            <section className="soc-feed__rail" aria-label={s.groupsTitle}>
-              <h2 className="soc-section-title">{s.groupsTitle}</h2>
+            <>
               <ul className="soc-feed__groups">
-                {groups.map((g) => (
-                  <li key={g.id} className="soc-group-row">
-                    <div>
-                      <p className="soc-group-row__name">{g.name}</p>
-                      <p className="soc-group-row__meta">
-                        {fill(s.memberCount, { count: g.memberCount })}
-                        {g.bandLabel ? ` · ${g.bandLabel}` : ''}
-                      </p>
-                      {g.description ? (
-                        <p className="soc-group-row__desc">{g.description}</p>
-                      ) : null}
-                    </div>
-                    {g.viewerMembershipStatus === 'active' ? (
-                      <span className="soc-chip">{s.joined}</span>
-                    ) : g.viewerMembershipStatus === 'pending' ||
-                      g.viewerMembershipStatus === 'invited' ? (
-                      <span className="soc-chip">{s.requested}</span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="soc-btn soc-btn--primary"
-                        onClick={() => handleJoin(g.id)}
-                      >
-                        {s.join}
-                      </button>
-                    )}
-                  </li>
+              {groups.map((g) => (
+                <li key={g.id} className="soc-group-row">
+                  <div>
+                    <p className="soc-group-row__name">{g.name}</p>
+                    <p className="soc-group-row__meta">
+                      {fill(s.memberCount, { count: g.memberCount })}
+                      {g.bandLabel ? ` · ${g.bandLabel}` : ''}
+                    </p>
+                    {g.description ? (
+                      <p className="soc-group-row__desc">{g.description}</p>
+                    ) : null}
+                  </div>
+                  {g.viewerMembershipStatus === 'active' ? (
+                    <span className="soc-chip">{s.joined}</span>
+                  ) : g.viewerMembershipStatus === 'pending' ||
+                    g.viewerMembershipStatus === 'invited' ? (
+                    <span className="soc-chip">{s.requested}</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="soc-btn soc-btn--primary"
+                      onClick={() => handleJoin(g.id)}
+                    >
+                      {s.join}
+                    </button>
+                  )}
+                </li>
                 ))}
               </ul>
               {discoverGroups.length > 0 ? (
                 <p className="soc-body">{s.groupsDiscover}</p>
               ) : null}
-            </section>
-          ) : null}
+            </>
+          )}
+        </section>
 
-          <section className="soc-feed__rail" aria-label={s.membersTitle}>
-            <h2 className="soc-section-title">{s.membersTitle}</h2>
-            {membersState.status === 'not-live' ? (
-              <p className="soc-body">{s.membersNotLive}</p>
-            ) : membersState.status === 'error' ? (
-              <p className="soc-body">{s.membersError}</p>
-            ) : membersState.status === 'ready' &&
-              membersState.members.length === 0 ? (
-              <p className="soc-body">{s.membersEmpty}</p>
-            ) : (
-              <ul className="soc-feed__groups">
-                {membersState.members.map((m) => (
-                  <li key={m.userId} className="soc-group-row">
-                    <div>
-                      <p className="soc-group-row__name">{m.displayName}</p>
-                      <p className="soc-group-row__meta">
-                        {fill(s.memberFollowers, { count: m.followerCount })}
-                      </p>
-                      {m.bio ? (
-                        <p className="soc-group-row__desc">{m.bio}</p>
-                      ) : null}
-                    </div>
-                    <button
-                      type="button"
-                      className={
-                        m.viewerFollowing
-                          ? 'soc-btn soc-btn--text'
-                          : 'soc-btn soc-btn--primary'
-                      }
-                      aria-pressed={m.viewerFollowing === true}
-                      onClick={() => handleRailFollow(m)}
+        <section className="soc-feed__rail" aria-label={s.shellYourNights}>
+          <h2 className="soc-section-title">{s.shellYourNights}</h2>
+          {listings.length === 0 ? (
+            <p className="soc-body">{s.nightsEmpty}</p>
+          ) : (
+            <ul className="soc-rail-nights">
+              {listings.map((l) => (
+                <li key={l.id} className="soc-rail-nights__item">
+                  {l.sourceUrl ? (
+                    <a
+                      className="soc-rail-nights__link"
+                      href={l.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
                     >
-                      {m.viewerFollowing ? s.following : s.follow}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {railNote ? (
-              <p className="soc-card__share-note" role="status">
-                {railNote}
-              </p>
-            ) : null}
-          </section>
+                      {l.title}
+                    </a>
+                  ) : (
+                    <span className="soc-rail-nights__link">{l.title}</span>
+                  )}
+                  <span className="soc-rail-nights__meta">
+                    {[l.venueName, l.neighborhood || l.city]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                  {l.attributionText ? (
+                    <span className="soc-rail-nights__attribution">
+                      {l.attributionText}
+                    </span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </>
+    ) : null
 
-          <section className="soc-feed__rail" aria-label={s.nightsTitle}>
-            <h2 className="soc-section-title">{s.nightsTitle}</h2>
-            {listings.length === 0 ? (
-              <p className="soc-body">{s.nightsEmpty}</p>
-            ) : (
-              <ul className="soc-feed__nights">
-                {listings.map((l) => (
-                  <li key={l.id} className="soc-night-row">
-                    <p className="soc-night-row__title">{l.title}</p>
-                    <p className="soc-night-row__meta">
-                      {[l.venueName, l.neighborhood || l.city, l.bandLabel]
-                        .filter(Boolean)
-                        .join(' · ')}
+  const rightRail =
+    state.status === 'ready' ? (
+      <>
+        <section className="soc-feed__rail" id="soc-people" aria-label={s.membersTitle}>
+          <h2 className="soc-section-title">{s.membersTitle}</h2>
+          {membersState.status === 'not-live' ? (
+            <p className="soc-body">{s.membersNotLive}</p>
+          ) : membersState.status === 'error' ? (
+            <p className="soc-body">{s.membersError}</p>
+          ) : membersState.status === 'ready' &&
+            membersState.members.length === 0 ? (
+            <p className="soc-body">{s.membersEmpty}</p>
+          ) : (
+            <ul className="soc-feed__groups">
+              {membersState.members.map((m) => (
+                <li key={m.userId} className="soc-group-row">
+                  <div>
+                    <p className="soc-group-row__name">{m.displayName}</p>
+                    <p className="soc-group-row__meta">
+                      {fill(s.memberFollowers, { count: m.followerCount })}
                     </p>
-                    {l.attributionText ? (
-                      <p className="soc-night-row__attribution">{l.attributionText}</p>
+                    {m.bio ? (
+                      <p className="soc-group-row__desc">{m.bio}</p>
                     ) : null}
-                    {l.sourceUrl ? (
-                      <a
-                        className="soc-night-row__link"
-                        href={l.sourceUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        {l.venueName || l.title}
-                      </a>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            )}
+                  </div>
+                  <button
+                    type="button"
+                    className={
+                      m.viewerFollowing
+                        ? 'soc-btn soc-btn--text'
+                        : 'soc-btn soc-btn--primary'
+                    }
+                    aria-pressed={m.viewerFollowing === true}
+                    onClick={() => handleRailFollow(m)}
+                  >
+                    {m.viewerFollowing ? s.following : s.follow}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {railNote ? (
+            <p className="soc-card__share-note" role="status">
+              {railNote}
+            </p>
+          ) : null}
+        </section>
+
+        <section className="soc-feed__rail" aria-label={s.happeningTitle}>
+          <h2 className="soc-section-title">{s.happeningTitle}</h2>
+          {listings.length === 0 ? (
+            <p className="soc-body">{s.happeningEmpty}</p>
+          ) : (
+            <ul className="soc-feed__nights">
+              {listings.map((l) => (
+                <li key={l.id} className="soc-night-row">
+                  <p className="soc-night-row__title">{l.title}</p>
+                  <p className="soc-night-row__meta">
+                    {[
+                      formatListingWhen(l.startsAt, locale),
+                      l.venueName,
+                      l.neighborhood || l.city,
+                      l.bandLabel,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                  {l.attributionText ? (
+                    <p className="soc-night-row__attribution">{l.attributionText}</p>
+                  ) : null}
+                  {l.sourceUrl ? (
+                    <a
+                      className="soc-night-row__link"
+                      href={l.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {l.venueName || l.title}
+                    </a>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <SocSafetyCard locale={locale} />
+      </>
+    ) : null
+
+  return (
+    <SocScreen title={s.title} wide>
+      <SocShell
+        locale={locale}
+        me={me}
+        unreadCount={unreadCount}
+        notifOpen={notifOpen}
+        onToggleNotifs={() => setNotifOpen((v) => !v)}
+        overlay={
+          notifOpen ? (
+            <SocNotificationsPanel
+              locale={locale}
+              state={notifState}
+              onClose={() => setNotifOpen(false)}
+              onMarkAllRead={handleMarkAllRead}
+            />
+          ) : null
+        }
+        leftRail={leftRail}
+        rightRail={rightRail}
+      >
+        <p className="soc-feed__scope">{s.scopeLocal}</p>
+        <nav className="soc-feed__tabs" aria-label={s.title}>
+          <span className="soc-chip soc-chip--filter" aria-current="page">
+            {s.feedTab}
+          </span>
+          <a className="soc-chip soc-chip--filter" href="/social/video">
+            {s.videoTab}
+          </a>
+        </nav>
+
+        {state.status === 'loading' ? (
+          <p className="soc-body" role="status">
+            {s.loading}
+          </p>
+        ) : null}
+
+        {state.status === 'error' ? (
+          <section aria-labelledby="soc-feed-error-title">
+            <h2 id="soc-feed-error-title" className="soc-section-title">
+              {s.errorTitle}
+            </h2>
+            <p className="soc-body">{s.errorBody}</p>
+            <button type="button" className="soc-btn soc-btn--primary" onClick={load}>
+              {s.retry}
+            </button>
           </section>
-        </div>
-      ) : null}
+        ) : null}
+
+        {state.status === 'ready' ? (
+          <div>
+            <SocComposer
+              locale={locale}
+              groups={groups}
+              client={client}
+              onPost={handlePost}
+            />
+
+            <SocTonightRow locale={locale} listings={listings} />
+
+            {myGroups.length > 0 ? (
+              <div className="soc-feed__chips" role="group" aria-label={s.groupsTitle}>
+                <button
+                  type="button"
+                  className="soc-chip soc-chip--filter"
+                  aria-pressed={groupFilter === null}
+                  onClick={() => selectFilter(null)}
+                >
+                  {s.metroTag}
+                </button>
+                {myGroups.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    className="soc-chip soc-chip--filter"
+                    aria-pressed={groupFilter === g.id}
+                    onClick={() => selectFilter(g.id)}
+                  >
+                    {g.name}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            {posts.length === 0 ? (
+              <section className="soc-feed__empty">
+                <h2 className="soc-section-title">{s.emptyTitle}</h2>
+                <p className="soc-body">{s.emptyBody}</p>
+              </section>
+            ) : (
+              <div className="soc-feed__list">
+                {posts.map((post) => (
+                  <SocPostCard
+                    key={post.id}
+                    locale={locale}
+                    post={post}
+                    me={me}
+                    groupName={post.groupId ? groupNameById.get(post.groupId) : null}
+                    profiles={profiles}
+                    client={client}
+                    onPostUpdated={handlePostUpdated}
+                    onReposted={handleReposted}
+                    onProfileUpdated={handleProfileUpdated}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        ) : null}
+      </SocShell>
     </SocScreen>
   )
 }
