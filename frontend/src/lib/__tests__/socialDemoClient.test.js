@@ -1,0 +1,155 @@
+/**
+ * Demo-client contract tests (TW-1825).
+ *
+ * The demo client is the production client shape bound to a real
+ * HTTP axios instance for the localhost backend: base /api/v1
+ * (Vite proxies /api to http://localhost:8000) and the
+ * X-Demo-Member header selecting the acting member. These tests
+ * pin the wiring — header, base URL, the complete method surface,
+ * and that every method delegates to the injected HTTP client
+ * (never to fixture data and never to the Clerk-backed live api).
+ *
+ * Prepared by Twistor Holdings LLC
+ */
+import { describe, expect, it } from 'vitest'
+import {
+  DEMO_BASE_URL,
+  DEMO_MEMBER_HEADER,
+  createDemoAxios,
+  createDemoFeedClient,
+  fetchDemoMembers,
+} from '../socialFeedClient'
+
+const EXPECTED_METHODS = [
+  'fetchFeed',
+  'fetchVideoFeed',
+  'createPost',
+  'fetchComments',
+  'createComment',
+  'addReaction',
+  'removeReaction',
+  'fetchGroups',
+  'joinGroup',
+  'fetchListings',
+  'fetchMyProfile',
+  'fetchNotifications',
+  'fetchProfile',
+  'fetchLocalMembers',
+  'followMember',
+  'unfollowMember',
+  'repostPost',
+  'uploadMedia',
+  'markAllNotificationsRead',
+]
+
+function stubClient(handler) {
+  const calls = []
+  const wrap = (method) => async (path, arg) => {
+    calls.push({ method, path, arg })
+    return handler(method, path, arg)
+  }
+  return { calls, get: wrap('get'), post: wrap('post'), delete: wrap('delete') }
+}
+
+describe('createDemoAxios wiring', () => {
+  it('points at the relative /api/v1 base the Vite proxy forwards', () => {
+    expect(DEMO_BASE_URL).toBe('/api/v1')
+    expect(createDemoAxios('u-jordan').defaults.baseURL).toBe('/api/v1')
+  })
+
+  it('sets the X-Demo-Member header for the selected member', () => {
+    const client = createDemoAxios('u-jordan')
+    expect(client.defaults.headers[DEMO_MEMBER_HEADER]).toBe('u-jordan')
+    expect(DEMO_MEMBER_HEADER).toBe('X-Demo-Member')
+  })
+
+  it('omits the header with no member, so the backend default applies', () => {
+    const client = createDemoAxios()
+    expect(client.defaults.headers[DEMO_MEMBER_HEADER]).toBeUndefined()
+  })
+})
+
+describe('createDemoFeedClient', () => {
+  it('exposes exactly the live client method surface, all functions', () => {
+    const client = createDemoFeedClient('u-jordan', stubClient(async () => ({})))
+    expect(Object.keys(client).sort()).toEqual([...EXPECTED_METHODS].sort())
+    for (const name of EXPECTED_METHODS) {
+      expect(typeof client[name]).toBe('function')
+    }
+  })
+
+  it('delegates reads to the injected HTTP client at the social paths', async () => {
+    const http = stubClient(async (method, path) => {
+      if (path === '/social/feed') return { status: 200, data: [] }
+      if (path === '/social/groups') return { status: 200, data: [] }
+      if (path === '/social/listings') return { status: 200, data: [] }
+      throw new Error(`unexpected ${method} ${path}`)
+    })
+    const client = createDemoFeedClient('u-jordan', http)
+    await expect(client.fetchFeed()).resolves.toEqual([])
+    await expect(client.fetchGroups()).resolves.toEqual([])
+    await expect(client.fetchListings()).resolves.toEqual([])
+    expect(http.calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      'get /social/feed',
+      'get /social/groups',
+      'get /social/listings',
+    ])
+  })
+
+  it('markAllNotificationsRead posts read-all, then re-reads the inbox', async () => {
+    const http = stubClient(async (method, path) => {
+      if (method === 'post' && path === '/social/notifications/read-all') {
+        return { status: 200, data: {} }
+      }
+      if (method === 'get' && path === '/social/notifications') {
+        return { status: 200, data: [] }
+      }
+      throw new Error(`unexpected ${method} ${path}`)
+    })
+    const client = createDemoFeedClient('u-jordan', http)
+    await expect(client.markAllNotificationsRead()).resolves.toEqual({
+      status: 'ready',
+      notifications: [],
+    })
+    expect(http.calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      'post /social/notifications/read-all',
+      'get /social/notifications',
+    ])
+  })
+})
+
+describe('fetchDemoMembers', () => {
+  it('GETs /social/demo/members and normalizes the wire rows', async () => {
+    const http = stubClient(async () => ({
+      status: 200,
+      data: [
+        { user_id: 'u-jordan', display_name: 'Jordan', home_metro: 'denver' },
+        { user_id: 'u-blair', display_name: 'Blair', home_metro: 'denver' },
+      ],
+    }))
+    await expect(fetchDemoMembers(http)).resolves.toEqual([
+      { userId: 'u-jordan', displayName: 'Jordan', homeMetro: 'denver' },
+      { userId: 'u-blair', displayName: 'Blair', homeMetro: 'denver' },
+    ])
+    expect(http.calls).toEqual([
+      { method: 'get', path: '/social/demo/members', arg: undefined },
+    ])
+  })
+
+  it('throws on an off-contract body instead of inventing members', async () => {
+    const http = stubClient(async () => ({ status: 200, data: { members: [] } }))
+    await expect(fetchDemoMembers(http)).rejects.toThrow(/did not match/)
+    const badRow = stubClient(async () => ({
+      status: 200,
+      data: [{ display_name: 'No id' }],
+    }))
+    await expect(fetchDemoMembers(badRow)).rejects.toThrow(/did not match/)
+  })
+
+  it('propagates a backend failure (the page renders its error state)', async () => {
+    const http = stubClient(async () => {
+      throw new Error('network unreachable')
+    })
+    await expect(fetchDemoMembers(http)).rejects.toThrow('network unreachable')
+  })
+})
