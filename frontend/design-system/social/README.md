@@ -88,3 +88,33 @@ Design rules the table enforces: Indigo Violet `#7C5CFF` never carries small tex
 - The staff safety console (TW-646 S.6.5) is a pattern note here; its detailed design lands with the safety build.
 
 Prepared by Twistor Holdings LLC
+
+## TW-1828: button system and the dark member theme
+
+Founder direction (Dec 9, 2026): the purple is gone from Social's
+controls. Every button reads only `--soc-btn-*` tokens: **primary
+light blue**, **secondary gray**, and a **danger** treatment, each with
+hover, active, disabled, and focus (the `--soc-focus-color` ring). The
+violet family stays defined as the shared brand spine and on the TEEN
+band chip (a badge, not a control).
+
+Members choose light or dark from the top bar or the account menu
+(`[data-social-theme]`). First visit follows `prefers-color-scheme`;
+the choice is saved per member in local storage, because the profile
+row has no settings field. The venue scheme stays context-switched and
+dark in both themes; the consent flow stays a day surface.
+
+Contrast (WCAG 2.x, computed Dec 9, 2026; disabled states are exempt
+and are listed for reference):
+
+| Pair | Light | Dark |
+|---|---|---|
+| Primary text on primary | 8.97 | 9.82 |
+| Primary hover / active | 7.51 / 6.08 | 11.20 / 8.22 |
+| Secondary text on secondary | 13.06 | 11.01 |
+| Secondary active | 9.76 | 7.53 |
+| Danger text on danger | 6.57 | 7.03 |
+| Quiet danger text on canvas / surface | 6.14 | 6.00 |
+| Accent (links) on canvas | 6.22 | 11.10 |
+| Focus ring on canvas | 4.94 | 11.10 |
+| Disabled primary / secondary | 4.14 / 3.98 | 4.24 / 3.97 |
