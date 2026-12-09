@@ -84,7 +84,9 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
         const notifs = await client.fetchNotifications()
         if (live) setNotifState(notifs)
       } catch {
-        if (live) setNotifState({ status: 'ready', notifications: [] })
+        // A failed inbox read is an error state, never a fake
+        // true-empty inbox (Rosa TW-1823 finding 2).
+        if (live) setNotifState({ status: 'error', notifications: [] })
       }
     })()
     return () => {
@@ -260,7 +262,8 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
                     </div>
                     {g.viewerMembershipStatus === 'active' ? (
                       <span className="soc-chip">{s.joined}</span>
-                    ) : g.viewerMembershipStatus === 'pending' ? (
+                    ) : g.viewerMembershipStatus === 'pending' ||
+                      g.viewerMembershipStatus === 'invited' ? (
                       <span className="soc-chip">{s.requested}</span>
                     ) : (
                       <button

@@ -269,6 +269,10 @@ export const STRINGS = {
       notificationsNotLiveBody:
         'The notifications inbox is not live yet. Your likes, comments, and group activity are still recorded; they will show here when the inbox opens.',
       markAllRead: 'Mark all read',
+      notificationsError: 'Notifications did not load. Try again in a bit.',
+      actionFailed: 'That did not go through. Try again.',
+      commentTooLong: 'Comments can be up to 2,000 characters.',
+      commentPostError: 'Your comment did not post. Try again.',
       justNow: 'just now',
       minutesAgo: '{count}m ago',
       hoursAgo: '{count}h ago',
@@ -506,6 +510,10 @@ export const STRINGS = {
       notificationsNotLiveBody:
         'La bandeja de notificaciones aún no está activa. Tus me gusta, comentarios y actividad de grupos se siguen registrando; aparecerán aquí cuando la bandeja abra.',
       markAllRead: 'Marcar todo como leído',
+      notificationsError: 'Las notificaciones no cargaron. Inténtalo de nuevo en un momento.',
+      actionFailed: 'Eso no se envió. Inténtalo de nuevo.',
+      commentTooLong: 'Los comentarios pueden tener hasta 2.000 caracteres.',
+      commentPostError: 'Tu comentario no se publicó. Inténtalo de nuevo.',
       justNow: 'ahora mismo',
       minutesAgo: 'hace {count}m',
       hoursAgo: 'hace {count}h',

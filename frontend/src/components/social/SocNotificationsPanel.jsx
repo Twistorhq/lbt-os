@@ -34,6 +34,10 @@ export default function SocNotificationsPanel({
         </button>
       </div>
 
+      {status === 'error' ? (
+        <p className="soc-body">{s.notificationsError}</p>
+      ) : null}
+
       {status === 'not-live' ? (
         <div>
           <p className="soc-body">

@@ -49,8 +49,10 @@ export default function SocPostCard({
   const [commentsOpen, setCommentsOpen] = useState(false)
   const [comments, setComments] = useState(null)
   const [commentsError, setCommentsError] = useState(false)
+  const [commentPostError, setCommentPostError] = useState(false)
   const [draft, setDraft] = useState('')
   const [shareNote, setShareNote] = useState(null)
+  const [actionError, setActionError] = useState(false)
   const [busy, setBusy] = useState(false)
 
   const isMine = me && post.authorId === me.userId
@@ -61,11 +63,14 @@ export default function SocPostCard({
   async function toggleReaction(kind) {
     if (busy || !client) return
     setBusy(true)
+    setActionError(false)
     try {
       const updated = post.viewerReactions.includes(kind)
         ? await client.removeReaction(post.id, kind)
         : await client.addReaction(post.id, kind)
       if (onPostUpdated) onPostUpdated(updated)
+    } catch {
+      setActionError(true)
     } finally {
       setBusy(false)
     }
@@ -86,7 +91,8 @@ export default function SocPostCard({
 
   async function submitComment() {
     const body = draft.trim()
-    if (!body || !client) return
+    if (!body || body.length > 2000 || !client) return
+    setCommentPostError(false)
     try {
       const comment = await client.createComment(post.id, body)
       setComments((prev) => [...(prev || []), comment])
@@ -95,7 +101,7 @@ export default function SocPostCard({
         onPostUpdated({ ...post, commentCount: post.commentCount + 1 })
       }
     } catch {
-      setCommentsError(true)
+      setCommentPostError(true)
     }
   }
 
@@ -199,6 +205,11 @@ export default function SocPostCard({
           {shareNote}
         </p>
       ) : null}
+      {actionError ? (
+        <p className="soc-card__share-note" role="alert">
+          {s.actionFailed}
+        </p>
+      ) : null}
 
       {commentsOpen ? (
         <section className="soc-card__comments" aria-label={s.comments}>
@@ -245,12 +256,22 @@ export default function SocPostCard({
             <button
               type="button"
               className="soc-btn soc-btn--primary"
-              disabled={draft.trim().length === 0}
+              disabled={draft.trim().length === 0 || draft.trim().length > 2000}
               onClick={submitComment}
             >
               {s.commentPost}
             </button>
           </div>
+          {draft.trim().length > 2000 ? (
+            <p className="soc-card__share-note" role="alert">
+              {s.commentTooLong}
+            </p>
+          ) : null}
+          {commentPostError ? (
+            <p className="soc-card__share-note" role="alert">
+              {s.commentPostError}
+            </p>
+          ) : null}
         </section>
       ) : null}
     </article>

@@ -173,6 +173,47 @@ describe('SocFeedScreen (TW-1823)', () => {
     ).toBeInTheDocument()
   })
 
+  it('renders an invited membership as Requested, not Join (Rosa finding 1)', async () => {
+    const base = createFixtureFeedClient()
+    const invitedClient = {
+      ...base,
+      fetchGroups: async () => [
+        {
+          id: 'group-invited',
+          name: 'Host Approval Circle',
+          description: null,
+          category: 'social',
+          memberCount: 12,
+          bandLabel: '21+',
+          viewerRole: null,
+          viewerMembershipStatus: 'invited',
+        },
+      ],
+    }
+    renderFeed(invitedClient)
+    const row = (await screen.findByText('Host Approval Circle')).closest('li')
+    expect(within(row).getByText('Requested')).toBeInTheDocument()
+    expect(within(row).queryByRole('button', { name: 'Join' })).toBeNull()
+  })
+
+  it('shows a notifications error state on inbox failure, never a fake empty (Rosa finding 2)', async () => {
+    const failingClient = {
+      ...createFixtureFeedClient(),
+      fetchNotifications: async () => {
+        throw new Error('server exploded')
+      },
+    }
+    renderFeed(failingClient)
+    await screen.findByText(/LoHi run club is meeting/)
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications' }))
+    expect(
+      await screen.findByText('Notifications did not load. Try again in a bit.'),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(/Nothing new. Likes, comments/),
+    ).toBeNull()
+  })
+
   it('maps a live-client 404 on the notifications path to NOT_LIVE, not an error', async () => {
     const err = new Error('not found')
     err.response = { status: 404 }
