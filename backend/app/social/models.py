@@ -611,6 +611,30 @@ class TrustEventIn(_Strict):
     ref_id: UUID | None = None
 
 
+class FollowCreate(_Strict):
+    """Follow one member (TW-1824). The follower is always the
+    token subject; the payload names only who is being followed."""
+
+    user_id: UUID
+
+
+class PublicProfileOut(_Strict):
+    """The member-safe public profile (TW-1823): only what a feed
+    card may show another member. No settings (the show_* defaults
+    are the member's own business), no locale, no standing detail.
+    The follow counts and the viewer's own follow state ride along
+    so a card can render its follow button without a second call."""
+
+    user_id: UUID
+    display_name: str
+    bio: str | None = None
+    avatar_ref: str | None = None
+    home_metro: str | None = None
+    follower_count: int
+    following_count: int
+    viewer_following: bool
+
+
 class StandingOut(_Strict):
     """A member's own standing detail. The band is staff machinery
     plus the member's private view; it renders on no other member's

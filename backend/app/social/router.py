@@ -17,6 +17,12 @@ behind the welfare route now executes (case, frozen evidence,
 enqueued Notify) instead of only recording a claim shape.
 TW-1500 adds the block routes (POST / DELETE under /blocks): the
 writer for the rsn_blocks rows the read paths already enforce.
+TW-1823 adds the member notifications inbox (GET /notifications,
+read / read-all), the public profile read (GET /profiles/{id}),
+and the media upload that mints post media_refs (POST /media).
+TW-1824 adds the follow graph (POST / DELETE / GET under
+/follows) and the repost routes (POST / DELETE under
+/posts/{id}/repost) whose fan-out the feed read performs.
 
 Auth: Twistor Identity JWT (RS256), verified through the identity
 service exactly as Telemetry does. The member's user_id is the token
@@ -35,10 +41,11 @@ import logging
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from supabase import Client
 
+from ..config import settings
 from ..database import get_db
 from ..limiter import limiter
 from . import models, service
@@ -88,6 +95,8 @@ def _call(fn, *args, **kwargs) -> Any:
         raise HTTPException(status_code=403, detail=str(exc)) from None
     except service.ConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
+    except service.ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
 
 
 @router.get("/profiles/me")
@@ -111,6 +120,21 @@ def upsert_my_profile(
     return _call(service.upsert_my_profile, db, UUID(claims["sub"]), payload)
 
 
+@router.get("/profiles/{user_id}")
+@limiter.limit("300/minute")
+def get_public_profile(
+    request: Request,
+    user_id: UUID,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    # TW-1823: the member-safe public read (display name and the
+    # public field list only; blocks and bans answer as the
+    # restricted shell). Registered after the /profiles/me routes
+    # so "me" never parses as a user id.
+    return _call(service.get_public_profile, db, UUID(claims["sub"]), user_id)
+
+
 @router.post("/blocks", status_code=201)
 @limiter.limit("60/minute")
 def block_member(
@@ -131,6 +155,49 @@ def unblock_member(
     db: Client = Depends(get_db),
 ):
     return _call(service.unblock_member, db, UUID(claims["sub"]), blocked_id)
+
+
+@router.post("/follows", status_code=201)
+@limiter.limit("60/minute")
+def follow_member(
+    request: Request,
+    payload: models.FollowCreate,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    # TW-1824: the follow graph the repost fan-out rides.
+    return _call(service.follow_member, db, UUID(claims["sub"]), payload)
+
+
+@router.delete("/follows/{followee_id}")
+@limiter.limit("60/minute")
+def unfollow_member(
+    request: Request,
+    followee_id: UUID,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    return _call(service.unfollow_member, db, UUID(claims["sub"]), followee_id)
+
+
+@router.get("/follows/followers")
+@limiter.limit("300/minute")
+def list_followers(
+    request: Request,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    return _call(service.list_followers, db, UUID(claims["sub"]))
+
+
+@router.get("/follows/following")
+@limiter.limit("300/minute")
+def list_following(
+    request: Request,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    return _call(service.list_following, db, UUID(claims["sub"]))
 
 
 @router.post("/groups", status_code=201)
@@ -593,6 +660,94 @@ def remove_reaction(
     db: Client = Depends(get_db),
 ):
     return _call(service.remove_reaction, db, UUID(claims["sub"]), post_id, kind)
+
+
+@router.post("/posts/{post_id}/repost", status_code=201)
+@limiter.limit("60/minute")
+def repost_post(
+    request: Request,
+    post_id: UUID,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    # TW-1824: the TikTok-shape repost. The share row fans out to
+    # the reposter's followers at feed read time; the service
+    # enforces view access, group scope, and group bans.
+    return _call(service.repost_post, db, UUID(claims["sub"]), post_id)
+
+
+@router.delete("/posts/{post_id}/repost")
+@limiter.limit("60/minute")
+def undo_repost(
+    request: Request,
+    post_id: UUID,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    return _call(service.undo_repost, db, UUID(claims["sub"]), post_id)
+
+
+@router.get("/notifications")
+@limiter.limit("300/minute")
+def list_notifications(
+    request: Request,
+    limit: int = 50,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    # TW-1823: the member's own inbox (rsn_member_notifications).
+    # This is not the TW-1496 welfare outbox; see the service
+    # section header.
+    return _call(
+        service.list_member_notifications, db, UUID(claims["sub"]), limit=limit
+    )
+
+
+@router.post("/notifications/read-all")
+@limiter.limit("60/minute")
+def mark_all_notifications_read(
+    request: Request,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    return _call(service.mark_all_notifications_read, db, UUID(claims["sub"]))
+
+
+@router.post("/notifications/{notification_id}/read")
+@limiter.limit("60/minute")
+def mark_notification_read(
+    request: Request,
+    notification_id: UUID,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    return _call(
+        service.mark_notification_read, db, UUID(claims["sub"]), notification_id
+    )
+
+
+@router.post("/media", status_code=201)
+@limiter.limit("60/minute")
+async def upload_media(
+    request: Request,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+    file: UploadFile = File(...),
+):
+    # TW-1823: mint a media_ref for a post. Bytes are read with
+    # one byte of headroom over the service limit so an oversize
+    # upload is refused by the service's own check, never by a
+    # silent truncation.
+    file_bytes = await file.read(service.SOCIAL_MEDIA_MAX_BYTES + 1)
+    return _call(
+        service.upload_social_media,
+        db,
+        UUID(claims["sub"]),
+        filename=file.filename or "image",
+        file_bytes=file_bytes,
+        content_type=file.content_type or "",
+        public_base_url=settings.supabase_url,
+    )
 
 
 @router.post("/reports", status_code=201)
