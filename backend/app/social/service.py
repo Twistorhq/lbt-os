@@ -3907,6 +3907,24 @@ def list_following(db, user_id: UUID, *, now=None) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
+def _public_profile_out(db, viewer_id: str, row: dict) -> models.PublicProfileOut:
+    """Project one rsn_profiles row to the public field list, with
+    the follow counts and the viewer's follow state. The single
+    projection behind both the profile read and the local
+    directory, so the two surfaces can never drift apart."""
+    target = str(row["user_id"])
+    return models.PublicProfileOut(
+        user_id=UUID(target),
+        display_name=row["display_name"],
+        bio=row.get("bio"),
+        avatar_ref=row.get("avatar_ref"),
+        home_metro=row.get("home_metro"),
+        follower_count=len(_fetch(db, "rsn_follows", followee_id=target)),
+        following_count=len(_fetch(db, "rsn_follows", follower_id=target)),
+        viewer_following=_follow_row(db, viewer_id, target) is not None,
+    )
+
+
 def get_public_profile(
     db, viewer_user_id: UUID, target_user_id: UUID
 ) -> models.PublicProfileOut:
@@ -3923,16 +3941,38 @@ def get_public_profile(
     row = _fetch_one(db, "rsn_profiles", user_id=target)
     if row is None:
         raise NotFoundError("no profile yet")
-    return models.PublicProfileOut(
-        user_id=UUID(target),
-        display_name=row["display_name"],
-        bio=row.get("bio"),
-        avatar_ref=row.get("avatar_ref"),
-        home_metro=row.get("home_metro"),
-        follower_count=len(_fetch(db, "rsn_follows", followee_id=target)),
-        following_count=len(_fetch(db, "rsn_follows", follower_id=target)),
-        viewer_following=_follow_row(db, ctx.user_id, target) is not None,
-    )
+    return _public_profile_out(db, ctx.user_id, row)
+
+
+def list_local_profiles(db, viewer_user_id: UUID) -> list[models.PublicProfileOut]:
+    """The local member directory (TW-1824 reconciliation): the
+    members of the viewer's home metro, in the same public field
+    list as the profile read and under the same restricted shell —
+    a blocked pair (either direction) and a banned member are
+    simply absent, exactly as the single read answers them not
+    found. The viewer is never their own directory entry. A
+    viewer with no profile, or no home metro on it, has no
+    directory to serve and gets the honest empty list."""
+    ctx = get_member_context(db, viewer_user_id)
+    _require_not_banned(ctx)
+    if ctx.is_skeleton:
+        raise ForbiddenError("profiles are a member surface: verification required")
+    viewer_row = _fetch_one(db, "rsn_profiles", user_id=ctx.user_id)
+    metro = (viewer_row or {}).get("home_metro")
+    if not metro:
+        return []
+    out = []
+    for row in _fetch(db, "rsn_profiles", home_metro=metro):
+        target = str(row["user_id"])
+        if target == str(ctx.user_id):
+            continue
+        if _blocked_between(db, ctx.user_id, target):
+            continue
+        if get_member_context(db, target).banned:
+            continue
+        out.append(_public_profile_out(db, ctx.user_id, row))
+    out.sort(key=lambda p: (p.display_name or "").lower())
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -4123,6 +4163,10 @@ def upload_social_media(
     )
     return {
         "id": row["id"],
+        # TW-1824 reconciliation: the feed client reads the ref
+        # under the key "ref"; media_ref stays the canonical name
+        # and url the plain alias. All three carry the same value.
+        "ref": media_ref,
         "media_ref": media_ref,
         "url": media_ref,
         "content_type": expected_type,
