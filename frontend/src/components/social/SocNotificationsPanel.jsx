@@ -12,6 +12,9 @@ import './social.css'
  *  - 'ready' with no rows: a true empty inbox.
  *  - 'ready' with rows: likes, comments, and group activity under
  *    the proposed contract in lib/socialFeed, with mark-all-read.
+ *  - TW-1828: each unread row carries its own Mark read action
+ *    (POST /social/notifications/{id}/read), and a failed read
+ *    write says so instead of silently keeping the badge.
  *
  * Prepared by Twistor Holdings LLC
  */
@@ -20,6 +23,8 @@ export default function SocNotificationsPanel({
   state,
   onClose,
   onMarkAllRead,
+  onMarkRead,
+  note = null,
 }) {
   const s = getStrings(locale).feed
   const { status, notifications } = state
@@ -67,10 +72,24 @@ export default function SocNotificationsPanel({
               >
                 <p className="soc-notifs__text">{n.text}</p>
                 <p className="soc-notifs__meta">{formatRelativeTime(n.createdAt, s)}</p>
+                {!n.read && onMarkRead ? (
+                  <button
+                    type="button"
+                    className="soc-btn soc-btn--secondary soc-btn--sm"
+                    onClick={() => onMarkRead(n.id)}
+                  >
+                    {s.markRead}
+                  </button>
+                ) : null}
               </li>
             ))}
           </ul>
         </div>
+      ) : null}
+      {note ? (
+        <p className="soc-card__share-note" role="alert">
+          {note}
+        </p>
       ) : null}
     </section>
   )

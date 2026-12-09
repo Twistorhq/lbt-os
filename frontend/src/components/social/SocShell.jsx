@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { fill, getStrings } from './strings'
+import SocSearch from './SocSearch'
+import { useSocialTheme } from '../../lib/socialTheme'
 import './social.css'
 
 /**
@@ -7,8 +9,8 @@ import './social.css'
  *
  * The founder's layout model is the familiar three-column social
  * home (top bar, left rail, center column, right rail); the
- * expression is ours end to end: Arroz con Leche paper, Indigo Deep
- * structure, Fraunces wordmark, hand-drawn stroke iconography, and
+ * expression is ours end to end: Arroz con Leche paper (or the
+ * graphite night theme, TW-1828), light blue actions, Fraunces wordmark, hand-drawn stroke iconography, and
  * Social's own regions in the slots other products give to ads and
  * stories (the safety net sits where sponsored content would).
  *
@@ -18,9 +20,10 @@ import './social.css'
  * desktop breakpoint the grid collapses to the single column the
  * member surfaces were built for, center first, rails after.
  *
- * Search is honest chrome: there is no member search endpoint yet
- * (named on TW-1826), so submitting the field says so and points at
- * the local directory instead of pretending to search.
+ * Search is real (TW-1828): SocSearch calls GET /social/search and
+ * every result carries a working action. The theme toggle (TW-1828)
+ * sits beside the bell: light or dark, saved per member, first visit
+ * following the device setting.
  *
  * Prepared by Twistor Holdings LLC
  */
@@ -94,12 +97,13 @@ const ICONS = {
       <path d="M10.2 21a2 2 0 0 0 3.6 0" />
     </>
   ),
-  search: (
+  sun: (
     <>
-      <circle cx="11" cy="11" r="6.4" />
-      <path d="m15.8 15.8 4.6 4.6" />
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" />
     </>
   ),
+  moon: <path d="M20 14.6A8.2 8.2 0 1 1 9.4 3.8a6.6 6.6 0 0 0 10.6 10.8Z" />,
 }
 
 export function initialsOf(name) {
@@ -121,11 +125,15 @@ export default function SocShell({
   overlay = null,
   leftRail = null,
   rightRail = null,
+  client = null,
+  onFollow,
+  onJoin,
   children,
 }) {
   const s = getStrings(locale).feed
-  const [searchNote, setSearchNote] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [theme, setTheme] = useSocialTheme()
+  const dark = theme === 'dark'
 
   const navItems = [
     { key: 'feed', label: s.feedTab, href: '/social', icon: ICONS.feed, current: true },
@@ -145,30 +153,12 @@ export default function SocShell({
               Twistor <span className="soc-topbar__name-accent">Social</span>
             </span>
           </a>
-          <form
-            className="soc-topbar__search"
-            role="search"
-            onSubmit={(e) => {
-              e.preventDefault()
-              setSearchNote(true)
-            }}
-          >
-            <span className="soc-topbar__search-icon">
-              <Icon>{ICONS.search}</Icon>
-            </span>
-            <input
-              type="search"
-              className="soc-topbar__search-input"
-              placeholder={s.shellSearchPlaceholder}
-              aria-label={s.shellSearchLabel}
-              onChange={() => setSearchNote(false)}
-            />
-            {searchNote ? (
-              <p className="soc-topbar__search-note" role="status">
-                {s.shellSearchNote}
-              </p>
-            ) : null}
-          </form>
+          <SocSearch
+            locale={locale}
+            client={client}
+            onFollow={onFollow}
+            onJoin={onJoin}
+          />
         </div>
 
         <nav className="soc-topbar__nav" aria-label={s.title}>
@@ -187,6 +177,17 @@ export default function SocShell({
         </nav>
 
         <div className="soc-topbar__actions">
+          <button
+            type="button"
+            className="soc-topbar__bell soc-topbar__theme"
+            aria-label={s.themeToggleLabel}
+            aria-pressed={dark}
+            title={dark ? s.themeLight : s.themeDark}
+            data-testid="theme-toggle"
+            onClick={() => setTheme(dark ? 'light' : 'dark')}
+          >
+            <Icon>{dark ? ICONS.sun : ICONS.moon}</Icon>
+          </button>
           <button
             type="button"
             className="soc-topbar__bell"
@@ -232,6 +233,14 @@ export default function SocShell({
                 <a href="/social/video" onClick={() => setMenuOpen(false)}>
                   {s.videoTitle}
                 </a>
+                <button
+                  type="button"
+                  className="soc-topbar__menu-item"
+                  aria-pressed={dark}
+                  onClick={() => setTheme(dark ? 'light' : 'dark')}
+                >
+                  {dark ? s.themeLight : s.themeDark}
+                </button>
               </div>
             ) : null}
           </div>

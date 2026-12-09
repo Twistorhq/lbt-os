@@ -1972,12 +1972,33 @@ def _listing_visible(ctx: MemberContext, row: dict) -> bool:
     return ctx.band_rank >= MIN_BAND_RANK[band]
 
 
+# TW-1828: a listing with no end time counts as over this long
+# after it starts, so a stale card never sits in Tonight forever.
+LISTING_DEFAULT_SPAN = timedelta(hours=6)
+
+
+def _listing_over(row: dict, now: datetime) -> bool:
+    ends = _parse_ts(row.get("ends_at"))
+    if ends is None:
+        starts = _parse_ts(row.get("starts_at"))
+        if starts is None:
+            return False
+        ends = starts + LISTING_DEFAULT_SPAN
+    return ends < now
+
+
 def list_listings(db, viewer_user_id: UUID, *, now=None) -> list[dict]:
+    """The member's nights: band-visible listings that have not
+    ended yet, soonest first (TW-1828: ended listings drop off the
+    list; a direct get_listing read still resolves them)."""
     ctx = get_member_context(db, viewer_user_id)
     _require_not_banned(ctx)
+    now = _resolve_now(now)
     rows = _fetch(db, "evt_gold_listings")
-    visible = [r for r in rows if _listing_visible(ctx, r)]
-    visible.sort(key=lambda r: _parse_ts(r.get("starts_at")) or _resolve_now(now))
+    visible = [
+        r for r in rows if _listing_visible(ctx, r) and not _listing_over(r, now)
+    ]
+    visible.sort(key=lambda r: _parse_ts(r.get("starts_at")) or now)
     return [_listing_card(r) for r in visible]
 
 
@@ -3976,6 +3997,75 @@ def list_local_profiles(db, viewer_user_id: UUID) -> list[models.PublicProfileOu
 
 
 # ---------------------------------------------------------------------------
+# Member search (TW-1828): the read the top-bar search field calls.
+#
+# One query, three groups: People, Groups, Nights. Nothing new is
+# exposed and no rule is re-implemented here: each group is a filter
+# over a read that already enforces its own visibility.
+#
+# - People: the viewer's home-metro members in the public field list
+#   only (the _public_profile_out projection). Blocked pairs in
+#   either direction and banned members are absent, exactly as
+#   list_local_profiles answers them. Ghost-town viewers get no
+#   people: profiles are a member surface.
+# - Groups: list_groups, so band, block, hidden, and group-ban
+#   rules (and the ghost directory for skeleton viewers) all bind.
+# - Nights: list_listings, so band gates bind and the payload stays
+#   the public fact set.
+#
+# Matching is a case-insensitive substring over names and the
+# fields a member would type (bio is deliberately not searched: a
+# member's bio is shown on the card, never used to find them).
+# ---------------------------------------------------------------------------
+
+SEARCH_MIN_CHARS = 2
+SEARCH_MAX_CHARS = 80
+SEARCH_PER_GROUP = 8
+
+
+def _matches(needle: str, *fields) -> bool:
+    return any(needle in str(f).lower() for f in fields if f)
+
+
+def search_social(db, viewer_user_id: UUID, q: str, *, now=None) -> dict:
+    ctx = get_member_context(db, viewer_user_id)
+    _require_not_banned(ctx)
+    needle = (q or "").strip().lower()
+    if len(needle) < SEARCH_MIN_CHARS:
+        raise ValidationError(f"search needs at least {SEARCH_MIN_CHARS} characters")
+    if len(needle) > SEARCH_MAX_CHARS:
+        raise ValidationError(f"search is capped at {SEARCH_MAX_CHARS} characters")
+
+    people: list[dict] = []
+    if not ctx.is_skeleton:
+        for profile in list_local_profiles(db, viewer_user_id):
+            if _matches(needle, profile.display_name):
+                people.append(profile.model_dump(mode="json"))
+            if len(people) >= SEARCH_PER_GROUP:
+                break
+
+    groups = [
+        g
+        for g in list_groups(db, viewer_user_id, now=now)
+        if _matches(needle, g.get("name"), g.get("description"), g.get("category"))
+    ][:SEARCH_PER_GROUP]
+
+    nights = [
+        card
+        for card in list_listings(db, viewer_user_id, now=now)
+        if _matches(
+            needle,
+            card.get("title"),
+            card.get("venue_name"),
+            card.get("neighborhood"),
+            card.get("city"),
+        )
+    ][:SEARCH_PER_GROUP]
+
+    return {"query": q.strip(), "people": people, "groups": groups, "nights": nights}
+
+
+# ---------------------------------------------------------------------------
 # Reposts (TW-1824): the TikTok shape, on this codebase's rules.
 #
 # A repost is an rsn_posts row of post_type 'repost' whose
@@ -4058,7 +4148,13 @@ def undo_repost(db, user_id: UUID, post_id: UUID, *, now=None) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Media uploads (TW-1823).
+# Media uploads (TW-1823; video added TW-1828).
+#
+# TW-1828: the Video format posts a clip, so the endpoint also
+# accepts short video (mp4, mov, webm) under its own cap, checked
+# the same three ways (extension, declared type, container
+# signature). The bucket limits that match live in
+# migration_social_v8.sql (UNAPPLIED; awaiting the founder's word).
 #
 # Post media arrives as media_refs on PostCreate; this is the
 # endpoint that mints them. One image per call, stored through
@@ -4074,6 +4170,10 @@ def undo_repost(db, user_id: UUID, post_id: UUID, *, now=None) -> dict:
 
 SOCIAL_MEDIA_BUCKET = "social-media"
 SOCIAL_MEDIA_MAX_BYTES = 10 * 1024 * 1024
+SOCIAL_VIDEO_MAX_BYTES = 50 * 1024 * 1024
+# The router reads at most this many bytes: one byte over the
+# largest cap, so oversize is always the service's own refusal.
+SOCIAL_UPLOAD_READ_CAP = max(SOCIAL_MEDIA_MAX_BYTES, SOCIAL_VIDEO_MAX_BYTES) + 1
 _SOCIAL_IMAGE_TYPES = {
     "png": "image/png",
     "jpg": "image/jpeg",
@@ -4081,6 +4181,22 @@ _SOCIAL_IMAGE_TYPES = {
     "gif": "image/gif",
     "webp": "image/webp",
 }
+_SOCIAL_VIDEO_TYPES = {
+    "mp4": "video/mp4",
+    "m4v": "video/mp4",
+    "mov": "video/quicktime",
+    "webm": "video/webm",
+}
+
+
+def _check_video_signature(ext: str, file_bytes: bytes) -> bool:
+    if ext in ("mp4", "m4v", "mov"):
+        # ISO base media: a box size, then the 'ftyp' box type.
+        return file_bytes[4:8] == b"ftyp"
+    if ext == "webm":
+        # EBML magic.
+        return file_bytes[:4] == b"\x1a\x45\xdf\xa3"
+    return False
 
 
 def _check_image_signature(ext: str, file_bytes: bytes) -> bool:
@@ -4110,18 +4226,30 @@ def upload_social_media(
     _require_voice(ctx)
     if not file_bytes:
         raise ValidationError("file is empty")
-    if len(file_bytes) > SOCIAL_MEDIA_MAX_BYTES:
-        raise ValidationError("image exceeds the 10 MB limit")
     safe_name = (filename or "image").replace("\\", "/").rsplit("/", 1)[-1]
     ext = safe_name.rsplit(".", 1)[-1].lower() if "." in safe_name else ""
-    expected_type = _SOCIAL_IMAGE_TYPES.get(ext)
+    is_video = ext in _SOCIAL_VIDEO_TYPES
+    expected_type = (
+        _SOCIAL_VIDEO_TYPES.get(ext) if is_video else _SOCIAL_IMAGE_TYPES.get(ext)
+    )
     if expected_type is None:
-        raise ValidationError("unsupported image type")
+        raise ValidationError("unsupported media type")
+    if is_video and len(file_bytes) > SOCIAL_VIDEO_MAX_BYTES:
+        raise ValidationError("video exceeds the 50 MB limit")
+    if not is_video and len(file_bytes) > SOCIAL_MEDIA_MAX_BYTES:
+        raise ValidationError("image exceeds the 10 MB limit")
     declared = (content_type or "").split(";")[0].strip().lower()
     if declared != expected_type:
         raise ValidationError("file extension does not match its content type")
-    if not _check_image_signature(ext, file_bytes):
-        raise ValidationError("image signature is invalid")
+    signature_ok = (
+        _check_video_signature(ext, file_bytes)
+        if is_video
+        else _check_image_signature(ext, file_bytes)
+    )
+    if not signature_ok:
+        raise ValidationError(
+            "video signature is invalid" if is_video else "image signature is invalid"
+        )
     storage_path = f"{ctx.user_id}/{uuid4().hex}.{ext}"
     try:
         db.storage.from_(SOCIAL_MEDIA_BUCKET).upload(
@@ -5096,8 +5224,7 @@ def create_appeal(
     # per target), and only after APPEAL_REFILE_COOLDOWN has run
     # from the most recent decision.
     decided = [
-        a for a in existing_appeals
-        if a.get("status") in safety.DECIDED_APPEAL_STATUSES
+        a for a in existing_appeals if a.get("status") in safety.DECIDED_APPEAL_STATUSES
     ]
     if len(decided) >= safety.APPEAL_MAX_PER_TARGET:
         raise ConflictError(
@@ -5106,7 +5233,8 @@ def create_appeal(
         )
     if decided:
         decided_times = [
-            ts for a in decided
+            ts
+            for a in decided
             if (ts := _parse_ts(a.get("decided_at")) or _parse_ts(a.get("created_at")))
             is not None
         ]
