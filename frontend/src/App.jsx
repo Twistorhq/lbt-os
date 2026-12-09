@@ -28,6 +28,7 @@ import ClientTradeView from './pages/tradeview/ClientTradeView'
 import TradeViewEditions from './pages/tradeview/TradeViewEditions'
 import MorningBrief from './components/brief/MorningBrief'
 import AgentUIDemo from './pages/AgentUIDemo'
+import SocFeedScreen from './components/social/SocFeedScreen'
 import NotFound from './pages/NotFound'
 
 function AuthSync() {
@@ -241,6 +242,14 @@ export default function App() {
 
         {/* Admin panel */}
         <Route path="/admin" element={<RequireAuth><Admin /></RequireAuth>} />
+
+        {/* TW-1823: Twistor Social member home — the card feed.
+            Auth-gated like the rest of the member surface; the feed
+            itself is a verified-member surface on the backend. */}
+        <Route
+          path="/social"
+          element={<RequireAuth><SocFeedScreen /></RequireAuth>}
+        />
 
         {/* Main app — TW-295: public browsing on sample data, no auth wall */}
         <Route path="/app" element={<Layout />}>
