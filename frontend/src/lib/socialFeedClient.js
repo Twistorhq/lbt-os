@@ -15,15 +15,24 @@
  * normalized list with no UI change.
  *
  * TW-1824 additions ride the same rule. Repost (POST
- * /social/posts/{id}/repost), the public profile read (GET
- * /social/profiles/{id}), follow / unfollow (POST / DELETE
- * /social/profiles/{id}/follow), the local member directory (GET
- * /social/profiles/local), and media upload (POST /social/media)
- * are proposed contracts for Dre's parallel backend build; each
- * live call maps a 404 to a typed NOT_LIVE result and the surfaces
- * say so, never faking the action. Format is NOT sent on post
- * create: the backend accepts post_type 'update' from members, and
- * format is the presentation contract in lib/socialFeed.
+ * /social/posts/{id}/repost) and the public profile read (GET
+ * /social/profiles/{id}, carrying viewer_following) are live on
+ * the merged backend, verified in the TW-1824 merge exercise.
+ * Follow / unfollow ride the backend's established follows
+ * contract (POST /social/follows with { user_id }, DELETE
+ * /social/follows/{followee_id}): a failure there is a real
+ * failure and throws to the surfaces' error notes, never a
+ * NOT_LIVE claim, because against the live backend a 404 from
+ * the follows routes names an unavailable member, not a missing
+ * endpoint. The local member directory (GET
+ * /social/profiles/local) is the one remaining gap: its 404 maps
+ * to a typed NOT_LIVE result and any other failure to a typed
+ * error result, so the rail renders honest states and lights up
+ * unchanged the moment the route lands. Media upload (POST
+ * /social/media) keeps the NOT_LIVE typing below. Format is NOT
+ * sent on post create: the backend accepts post_type 'update'
+ * from members, and format is the presentation contract in
+ * lib/socialFeed.
  *
  * Prepared by Twistor Holdings LLC
  */
@@ -48,6 +57,7 @@ export const POSTS_PATH = '/social/posts'
 export const GROUPS_PATH = '/social/groups'
 export const LISTINGS_PATH = '/social/listings'
 export const PROFILES_PATH = '/social/profiles'
+export const FOLLOWS_PATH = '/social/follows'
 export const MY_PROFILE_PATH = '/social/profiles/me'
 export const NOTIFICATIONS_PATH = '/social/notifications'
 export const MEDIA_PATH = '/social/media'
@@ -199,29 +209,48 @@ export async function fetchProfile(client = api, userId) {
   }
 }
 
-/** The local member directory (proposed, TW-1824). */
+/**
+ * The local member directory (TW-1824). Always resolves to one of
+ * three typed results so the metro rail renders an honest state:
+ * { status: 'ready', members } when the route serves the
+ * directory (rows in the public profile shape, viewer_following
+ * included), { status: 'not-live', members: [] } while the route
+ * is missing (404), and { status: 'error', members: [] } for any
+ * other failure. Today the missing route actually answers 422 —
+ * the request falls into /profiles/{user_id} and fails UUID
+ * validation — and an unexpected status must land on the rail's
+ * error state, never a crash and never a fake empty directory.
+ * When the real route lands, this same call returns 'ready' with
+ * no client change.
+ */
 export async function fetchLocalMembers(client = api) {
   try {
     const response = await client.get(`${PROFILES_PATH}/local`)
     const members = normalizeProfiles(response.data)
-    if (!members) throw offContract('local members')
+    if (!members) return { status: 'error', members: [] }
     return { status: 'ready', members }
   } catch (err) {
     if (isNotFound(err)) return { status: 'not-live', members: [] }
-    throw err
+    return { status: 'error', members: [] }
   }
 }
 
+/**
+ * Follow / unfollow (TW-1824 reconciliation): the calls ride the
+ * backend's established follows contract — POST /social/follows
+ * with { user_id } to follow, DELETE /social/follows/{followee_id}
+ * to unfollow — then re-read the public profile, whose
+ * viewer_following is the state every surface renders. No
+ * NOT_LIVE mapping: the endpoint is live, so a failure throws and
+ * the surfaces show their failure notes. A 404 on these routes
+ * names a member who is blocked, banned, or gone; calling that
+ * "not live" would be a false claim about the endpoint.
+ */
 async function setFollow(client, userId, follow) {
-  try {
-    if (follow) {
-      await client.post(`${PROFILES_PATH}/${userId}/follow`, {})
-    } else {
-      await client.delete(`${PROFILES_PATH}/${userId}/follow`)
-    }
-  } catch (err) {
-    if (isNotFound(err)) return { status: 'not-live', profile: null }
-    throw err
+  if (follow) {
+    await client.post(FOLLOWS_PATH, { user_id: userId })
+  } else {
+    await client.delete(`${FOLLOWS_PATH}/${userId}`)
   }
   return fetchProfile(client, userId)
 }
@@ -376,7 +405,7 @@ export function createFixtureBackend() {
 /**
  * Explicit fixture-backed client for tests and previews. Implements
  * the whole feed surface in memory against the fixture backend,
- * including the TW-1824 proposed contracts (repost fan-out, profile
+ * including the TW-1824 contracts (repost fan-out, profile
  * read, follows, media upload, local members), so the member flow
  * can be exercised end to end before every backend gap closes.
  * Production wiring never uses this client.
