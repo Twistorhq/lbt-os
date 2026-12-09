@@ -217,6 +217,58 @@ describe('integrated formats (TW-1824)', () => {
     ).toBeInTheDocument()
   })
 
+  it('shows a members-rail error state, never a silent empty (Rosa nit 2)', async () => {
+    const failing = {
+      ...createFixtureFeedClient(),
+      fetchLocalMembers: async () => {
+        throw new Error('directory exploded')
+      },
+    }
+    render(<SocFeedScreen client={failing} />)
+    expect(
+      await screen.findByText('The local member list did not load. Try again in a bit.'),
+    ).toBeInTheDocument()
+  })
+
+  it('attaches a photo through uploadMedia and posts it on the card', async () => {
+    render(<SocFeedScreen client={createFixtureFeedClient()} />)
+    await screen.findByText(/LoHi run club is meeting/)
+    fireEvent.change(screen.getByLabelText('Add a photo'), {
+      target: {
+        files: [new File(['img'], 'porch.png', { type: 'image/png' })],
+      },
+    })
+    expect(await screen.findByText('Photo attached: porch.png')).toBeInTheDocument()
+    fireEvent.change(screen.getByPlaceholderText('Share what you are up to...'), {
+      target: { value: 'The porch, golden hour.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Post' }))
+    const newCard = await waitFor(() => {
+      const el = document.querySelector('[data-post-id^="post-fixture-new-"]')
+      expect(el).not.toBeNull()
+      return el
+    })
+    const img = newCard.querySelector('img')
+    expect(img).not.toBeNull()
+    expect(img.getAttribute('src')).toContain('porch.png')
+  })
+
+  it('resolves video byline names on first load, with a follow state (Rosa nit 1)', async () => {
+    const view = render(<SocVideoScreen client={createFixtureFeedClient()} />)
+    const scroller = await screen.findByTestId('video-scroller')
+    const slide = scroller.querySelector(
+      '.soc-video__slide[data-post-id="post-fixture-3"]',
+    )
+    expect(
+      await within(slide).findByText('Alex Rivera'),
+    ).toBeInTheDocument()
+    // The viewer already follows Alex in the fixture graph.
+    expect(
+      within(slide).getByRole('button', { name: 'Following' }),
+    ).toBeInTheDocument()
+    expect(view.container.querySelector('.soc-video__follow')).not.toBeNull()
+  })
+
   it('runs the local video surface: slides, rail like, comments', async () => {
     const view = render(<SocVideoScreen client={createFixtureFeedClient()} />)
     const scroller = await screen.findByTestId('video-scroller')

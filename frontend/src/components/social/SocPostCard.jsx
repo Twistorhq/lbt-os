@@ -220,12 +220,25 @@ export default function SocPostCard({
       } else if (result.post) {
         setRepostNote(s.repostDone)
         if (onReposted) onReposted(result.post, carried)
-        if (onPostUpdated && !post.repostOf) {
-          onPostUpdated({
-            ...post,
-            repostCount: post.repostCount + 1,
-            viewerReposted: true,
-          })
+        if (onPostUpdated) {
+          if (post.repostOf) {
+            // Reposting from a repost card moves the ORIGINAL's
+            // count, which this card renders through its embed.
+            onPostUpdated({
+              ...post,
+              repostOf: {
+                ...post.repostOf,
+                repostCount: post.repostOf.repostCount + 1,
+                viewerReposted: true,
+              },
+            })
+          } else {
+            onPostUpdated({
+              ...post,
+              repostCount: post.repostCount + 1,
+              viewerReposted: true,
+            })
+          }
         }
       }
     } catch {

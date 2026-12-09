@@ -39,6 +39,7 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
     status: 'loading',
     members: [],
   })
+  const [railNote, setRailNote] = useState(null)
   const [groupFilter, setGroupFilter] = useState(null)
   const [notifState, setNotifState] = useState({ status: 'loading', notifications: [] })
   const [notifOpen, setNotifOpen] = useState(false)
@@ -205,15 +206,18 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
 
   async function handleRailFollow(member) {
     const following = member.viewerFollowing === true
+    setRailNote(null)
     try {
       const result = following
         ? await client.unfollowMember(member.userId)
         : await client.followMember(member.userId)
-      if (result.status === 'ready' && result.profile) {
+      if (result.status === 'not-live') {
+        setRailNote(s.followNotLive)
+      } else if (result.status === 'ready' && result.profile) {
         await handleProfileUpdated(result.profile)
       }
     } catch {
-      // A failed follow keeps the current state; the member retries.
+      setRailNote(s.actionFailed)
     }
   }
 
@@ -406,9 +410,11 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
             <h2 className="soc-section-title">{s.membersTitle}</h2>
             {membersState.status === 'not-live' ? (
               <p className="soc-body">{s.membersNotLive}</p>
+            ) : membersState.status === 'error' ? (
+              <p className="soc-body">{s.membersError}</p>
             ) : membersState.status === 'ready' &&
               membersState.members.length === 0 ? (
-              <p className="soc-body">{s.membersNotLive}</p>
+              <p className="soc-body">{s.membersEmpty}</p>
             ) : (
               <ul className="soc-feed__groups">
                 {membersState.members.map((m) => (
@@ -438,6 +444,11 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
                 ))}
               </ul>
             )}
+            {railNote ? (
+              <p className="soc-card__share-note" role="status">
+                {railNote}
+              </p>
+            ) : null}
           </section>
 
           <section className="soc-feed__rail" aria-label={s.nightsTitle}>

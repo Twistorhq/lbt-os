@@ -27,6 +27,9 @@ const FORMAT_CAPS = {
  * the media endpoint is not live the attach explains itself
  * (composerVideoNote / composerPhotoNote) instead of pretending,
  * and a video post cannot be submitted without a clip attached.
+ * Length is counted on the trimmed body — the text that actually
+ * posts — so the composer's caps and the feed's format derivation
+ * (which also trims) never disagree about a post's shape.
  *
  * Prepared by Twistor Holdings LLC
  */
@@ -46,15 +49,19 @@ export default function SocComposer({
   const [videoNote, setVideoNote] = useState(false)
   const [videoRef, setVideoRef] = useState(null)
   const [videoName, setVideoName] = useState('')
+  const [photoRef, setPhotoRef] = useState(null)
+  const [photoName, setPhotoName] = useState('')
   const [attachError, setAttachError] = useState(false)
   const fileRef = useRef(null)
+  const photoFileRef = useRef(null)
 
   const myGroups = groups.filter((g) => g.viewerMembershipStatus === 'active')
   const cap = FORMAT_CAPS[format]
-  const tooLong = body.length > cap
+  const trimmedLength = body.trim().length
+  const tooLong = trimmedLength > cap
   const needsVideo = format === 'video' && !videoRef
   const canPost =
-    !tooLong && !posting && (format === 'video' ? !needsVideo : body.trim().length > 0)
+    !tooLong && !posting && (format === 'video' ? !needsVideo : trimmedLength > 0)
 
   const placeholder =
     format === 'quick'
@@ -92,6 +99,29 @@ export default function SocComposer({
     }
   }
 
+  async function attachPhoto(event) {
+    const file = event.target.files && event.target.files[0]
+    event.target.value = ''
+    if (!file) return
+    setAttachError(false)
+    if (!client || !client.uploadMedia) {
+      setPhotoNote(true)
+      return
+    }
+    try {
+      const ref = await client.uploadMedia(file)
+      setPhotoRef(ref)
+      setPhotoName(file.name)
+      setPhotoNote(false)
+    } catch (err) {
+      if (err && err.notLive) {
+        setPhotoNote(true)
+      } else {
+        setAttachError(true)
+      }
+    }
+  }
+
   async function submit() {
     if (!canPost) return
     setPosting(true)
@@ -101,12 +131,21 @@ export default function SocComposer({
         body: body.trim(),
         groupId: target === 'metro' ? null : target,
         format,
-        mediaRefs: format === 'video' && videoRef ? [videoRef] : [],
+        mediaRefs:
+          format === 'video'
+            ? videoRef
+              ? [videoRef]
+              : []
+            : photoRef
+              ? [photoRef]
+              : [],
       })
       setBody('')
       setTarget('metro')
       setVideoRef(null)
       setVideoName('')
+      setPhotoRef(null)
+      setPhotoName('')
     } catch {
       setError(s.errorBody)
     } finally {
@@ -179,7 +218,7 @@ export default function SocComposer({
         onChange={(e) => setBody(e.target.value)}
       />
       <p className="soc-composer__count" aria-hidden="true">
-        {fill(s.charCount, { count: body.length, max: cap })}
+        {fill(s.charCount, { count: trimmedLength, max: cap })}
       </p>
       {tooLong ? (
         <p className="soc-composer__warn" role="alert">
@@ -208,11 +247,21 @@ export default function SocComposer({
             type="button"
             className="soc-btn soc-btn--text"
             aria-expanded={photoNote}
-            onClick={() => setPhotoNote((v) => !v)}
+            onClick={() =>
+              photoFileRef.current && photoFileRef.current.click()
+            }
           >
             {s.composerPhoto}
           </button>
         ) : null}
+        <input
+          ref={photoFileRef}
+          type="file"
+          accept="image/*"
+          className="soc-sr-only"
+          aria-label={s.composerPhoto}
+          onChange={attachPhoto}
+        />
         <button
           type="button"
           className="soc-btn soc-btn--primary soc-composer__post"
@@ -222,6 +271,11 @@ export default function SocComposer({
           {posting ? s.composerPosting : s.composerPost}
         </button>
       </div>
+      {photoRef && format !== 'video' ? (
+        <p className="soc-composer__note" role="status">
+          {fill(s.photoAttached, { name: photoName })}
+        </p>
+      ) : null}
       {photoNote && format !== 'video' ? (
         <p className="soc-composer__note">{s.composerPhotoNote}</p>
       ) : null}

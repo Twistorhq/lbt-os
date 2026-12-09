@@ -20,7 +20,9 @@ import './social.css'
  * (fetchVideoFeed: the feed filtered to video-format posts). The
  * visible clip plays (muted, inline); the rest pause. Playback is
  * an enhancement — a clip that cannot load still shows its card,
- * caption, and actions.
+ * caption, and actions. The byline carries a follow button on the
+ * same contract as the feed cards; author names resolve through
+ * the profile read on first load, not only on retry.
  *
  * Prepared by Twistor Holdings LLC
  */
@@ -77,29 +79,8 @@ export default function SocVideoScreen({
   }, [client])
 
   useEffect(() => {
-    let live = true
-    ;(async () => {
-      try {
-        const [feed, profile] = await Promise.all([
-          client.fetchVideoFeed
-            ? client.fetchVideoFeed()
-            : (await client.fetchFeed()).filter((p) => p.format === 'video'),
-          client.fetchMyProfile
-            ? client.fetchMyProfile().catch(() => null)
-            : null,
-        ])
-        if (!live) return
-        setPosts(feed)
-        setMe(profile)
-        setState({ status: 'ready' })
-      } catch {
-        if (live) setState({ status: 'error' })
-      }
-    })()
-    return () => {
-      live = false
-    }
-  }, [client])
+    load()
+  }, [load])
 
   // Snap-scroll playback: the slide on screen plays, the rest pause.
   useEffect(() => {
@@ -137,6 +118,33 @@ export default function SocVideoScreen({
       carried.authorName ||
       s.authorMember
     )
+  }
+
+  const [followBusy, setFollowBusy] = useState(false)
+
+  async function toggleFollow(post) {
+    const carried = post.repostOf || post
+    if (followBusy || !client.followMember) return
+    const profile = profiles[carried.authorId]
+    const following = profile && profile.viewerFollowing === true
+    setFollowBusy(true)
+    try {
+      const result = following
+        ? await client.unfollowMember(carried.authorId)
+        : await client.followMember(carried.authorId)
+      if (result.status === 'not-live') {
+        setNote(s.followNotLive)
+      } else if (result.profile) {
+        setProfiles((prev) => ({
+          ...prev,
+          [result.profile.userId]: result.profile,
+        }))
+      }
+    } catch {
+      setNote(s.actionFailed)
+    } finally {
+      setFollowBusy(false)
+    }
   }
 
   async function toggleLike(post) {
@@ -302,7 +310,25 @@ export default function SocVideoScreen({
                   </button>
                 </div>
                 <div className="soc-video__caption">
-                  <p className="soc-video__author">{authorLabel(post)}</p>
+                  <p className="soc-video__author">
+                    {authorLabel(post)}
+                    {!(me && carried.authorId === me.userId) &&
+                    client.followMember ? (
+                      <button
+                        type="button"
+                        className="soc-btn soc-btn--text soc-video__follow"
+                        aria-pressed={
+                          profiles[carried.authorId]?.viewerFollowing === true
+                        }
+                        disabled={followBusy}
+                        onClick={() => toggleFollow(post)}
+                      >
+                        {profiles[carried.authorId]?.viewerFollowing === true
+                          ? s.following
+                          : s.follow}
+                      </button>
+                    ) : null}
+                  </p>
                   {post.repostOf ? (
                     <p className="soc-video__chain">
                       {fill(s.repostedBy, {
