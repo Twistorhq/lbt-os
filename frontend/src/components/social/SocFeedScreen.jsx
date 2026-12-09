@@ -319,10 +319,13 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
           </ul>
         </nav>
 
-        {groups.length > 0 ? (
-          <section className="soc-feed__rail" id="soc-groups" aria-label={s.groupsTitle}>
-            <h2 className="soc-section-title">{s.groupsTitle}</h2>
-            <ul className="soc-feed__groups">
+        <section className="soc-feed__rail" id="soc-groups" aria-label={s.groupsTitle}>
+          <h2 className="soc-section-title">{s.groupsTitle}</h2>
+          {groups.length === 0 ? (
+            <p className="soc-body">{s.groupsEmpty}</p>
+          ) : (
+            <>
+              <ul className="soc-feed__groups">
               {groups.map((g) => (
                 <li key={g.id} className="soc-group-row">
                   <div>
@@ -350,13 +353,14 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
                     </button>
                   )}
                 </li>
-              ))}
-            </ul>
-            {discoverGroups.length > 0 ? (
-              <p className="soc-body">{s.groupsDiscover}</p>
-            ) : null}
-          </section>
-        ) : null}
+                ))}
+              </ul>
+              {discoverGroups.length > 0 ? (
+                <p className="soc-body">{s.groupsDiscover}</p>
+              ) : null}
+            </>
+          )}
+        </section>
 
         <section className="soc-feed__rail" aria-label={s.shellYourNights}>
           <h2 className="soc-section-title">{s.shellYourNights}</h2>
@@ -383,6 +387,11 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
                       .filter(Boolean)
                       .join(' · ')}
                   </span>
+                  {l.attributionText ? (
+                    <span className="soc-rail-nights__attribution">
+                      {l.attributionText}
+                    </span>
+                  ) : null}
                 </li>
               ))}
             </ul>
