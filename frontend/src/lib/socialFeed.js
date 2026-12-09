@@ -87,6 +87,23 @@ export function deriveFormat(post) {
   return 'update'
 }
 
+/**
+ * The identity of one feed ENTRY (TW-1827). A repost fans out to
+ * followers' timelines as the root post annotated with its
+ * reposter (TW-1824 live shape): the same post id can appear in
+ * one feed twice, once as itself and once carried by a repost, so
+ * the post id alone does not identify an entry. A direct repost
+ * post (the repostOf embed shape) already carries its own id and
+ * keys by it. Lists, dedupe, and update matching key on this.
+ */
+export function feedEntryKey(post) {
+  if (!post) return ''
+  if (post.repostedById && !post.repostOf) {
+    return `${post.id}::reposted::${post.repostedById}`
+  }
+  return post.id
+}
+
 /** Normalize one backend post payload; null when off-contract. */
 export function normalizePost(raw) {
   if (!isRecord(raw)) return null
