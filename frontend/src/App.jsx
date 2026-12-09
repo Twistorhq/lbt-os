@@ -29,6 +29,7 @@ import TradeViewEditions from './pages/tradeview/TradeViewEditions'
 import MorningBrief from './components/brief/MorningBrief'
 import AgentUIDemo from './pages/AgentUIDemo'
 import SocFeedScreen from './components/social/SocFeedScreen'
+import SocVideoScreen from './components/social/SocVideoScreen'
 import NotFound from './pages/NotFound'
 
 function AuthSync() {
@@ -249,6 +250,14 @@ export default function App() {
         <Route
           path="/social"
           element={<RequireAuth><SocFeedScreen /></RequireAuth>}
+        />
+
+        {/* TW-1824: the local video surface — the same app and the
+            same video posts as the feed, in the full-height
+            snap-scroll format. */}
+        <Route
+          path="/social/video"
+          element={<RequireAuth><SocVideoScreen /></RequireAuth>}
         />
 
         {/* Main app — TW-295: public browsing on sample data, no auth wall */}
