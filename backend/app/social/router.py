@@ -138,6 +138,20 @@ def list_local_profiles(
     return _call(service.list_local_profiles, db, UUID(claims["sub"]))
 
 
+@router.get("/search")
+@limiter.limit("120/minute")
+def search(
+    request: Request,
+    q: str = "",
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    # TW-1828: the top-bar member search. People / Groups / Nights,
+    # each a filter over a read that already enforces its own
+    # visibility (blocks, bans, bands, hidden groups).
+    return _call(service.search_social, db, UUID(claims["sub"]), q)
+
+
 @router.get("/profiles/{user_id}")
 @limiter.limit("300/minute")
 def get_public_profile(
@@ -752,11 +766,12 @@ async def upload_media(
     db: Client = Depends(get_db),
     file: UploadFile = File(...),
 ):
-    # TW-1823: mint a media_ref for a post. Bytes are read with
-    # one byte of headroom over the service limit so an oversize
+    # TW-1823: mint a media_ref for a post (images; short video
+    # since TW-1828). Bytes are read with one byte of headroom over
+    # the largest service limit so an oversize
     # upload is refused by the service's own check, never by a
     # silent truncation.
-    file_bytes = await file.read(service.SOCIAL_MEDIA_MAX_BYTES + 1)
+    file_bytes = await file.read(service.SOCIAL_UPLOAD_READ_CAP)
     return _call(
         service.upload_social_media,
         db,
