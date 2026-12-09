@@ -1,0 +1,73 @@
+import { getStrings } from './strings'
+import { formatRelativeTime } from './SocPostCard'
+import './social.css'
+
+/**
+ * SocNotificationsPanel (TW-1823): the member notifications surface.
+ *
+ * Three honest states, driven by the client result:
+ *  - 'not-live': the backend has no member inbox yet (gap named on
+ *    TW-1823). The panel says so plainly and never shows a fake
+ *    empty inbox.
+ *  - 'ready' with no rows: a true empty inbox.
+ *  - 'ready' with rows: likes, comments, and group activity under
+ *    the proposed contract in lib/socialFeed, with mark-all-read.
+ *
+ * Prepared by Twistor Holdings LLC
+ */
+export default function SocNotificationsPanel({
+  locale = 'en',
+  state,
+  onClose,
+  onMarkAllRead,
+}) {
+  const s = getStrings(locale).feed
+  const { status, notifications } = state
+  const unread = notifications.filter((n) => !n.read).length
+
+  return (
+    <section className="soc-notifs" aria-label={s.notifications}>
+      <div className="soc-notifs__head">
+        <h2 className="soc-section-title">{s.notifications}</h2>
+        <button type="button" className="soc-btn soc-btn--text" onClick={onClose}>
+          {s.notificationsClose}
+        </button>
+      </div>
+
+      {status === 'not-live' ? (
+        <div>
+          <p className="soc-body">
+            <strong>{s.notificationsNotLiveTitle}</strong>
+          </p>
+          <p className="soc-body">{s.notificationsNotLiveBody}</p>
+        </div>
+      ) : null}
+
+      {status === 'ready' && notifications.length === 0 ? (
+        <p className="soc-body">{s.notificationsEmpty}</p>
+      ) : null}
+
+      {status === 'ready' && notifications.length > 0 ? (
+        <div>
+          {unread > 0 && onMarkAllRead ? (
+            <button type="button" className="soc-btn soc-btn--text" onClick={onMarkAllRead}>
+              {s.markAllRead}
+            </button>
+          ) : null}
+          <ul className="soc-notifs__list">
+            {notifications.map((n) => (
+              <li
+                key={n.id}
+                className="soc-notifs__item"
+                data-read={n.read ? 'true' : 'false'}
+              >
+                <p className="soc-notifs__text">{n.text}</p>
+                <p className="soc-notifs__meta">{formatRelativeTime(n.createdAt, s)}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </section>
+  )
+}
