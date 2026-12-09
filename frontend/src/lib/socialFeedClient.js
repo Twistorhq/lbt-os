@@ -36,6 +36,7 @@
  *
  * Prepared by Twistor Holdings LLC
  */
+import axios from 'axios'
 import api from './api'
 import {
   FIXTURE_FEED,
@@ -61,6 +62,9 @@ export const FOLLOWS_PATH = '/social/follows'
 export const MY_PROFILE_PATH = '/social/profiles/me'
 export const NOTIFICATIONS_PATH = '/social/notifications'
 export const MEDIA_PATH = '/social/media'
+export const DEMO_MEMBERS_PATH = '/social/demo/members'
+export const DEMO_BASE_URL = '/api/v1'
+export const DEMO_MEMBER_HEADER = 'X-Demo-Member'
 
 function offContract(what) {
   return new Error(`${what} response did not match the TW-1823 contract`)
@@ -338,6 +342,88 @@ export const liveFeedClient = {
     await api.post(`${NOTIFICATIONS_PATH}/read-all`, {})
     return fetchNotifications(api)
   },
+}
+
+/**
+ * The demo client (TW-1825): the SAME injectable client shape as
+ * liveFeedClient, bound to a dedicated axios instance pointed at
+ * the local FastAPI backend. Vite dev proxies /api to
+ * http://localhost:8000, so the relative base /api/v1 reaches the
+ * real router mounted at /api/v1 exactly like production. Demo
+ * auth is the X-Demo-Member header selecting the acting member
+ * (no header = the backend's primary demo member; an unknown id
+ * answers 401 from the backend). Production Clerk auth is not in
+ * this path, and no fixture data is: every response is the real
+ * wire shape from Dre's seeded store behind the real router, so
+ * the normalizers above run unchanged. An injected httpClient is
+ * accepted only so tests can pin the wiring; the demo page uses
+ * the default axios instance.
+ */
+export function createDemoAxios(memberId = null) {
+  const headers = {}
+  if (memberId) headers[DEMO_MEMBER_HEADER] = memberId
+  return axios.create({ baseURL: DEMO_BASE_URL, headers })
+}
+
+/**
+ * The switchable demo members: GET /social/demo/members
+ * (demo-mode only on the backend). Returns the normalized list
+ * [{ userId, displayName, homeMetro }]. Any failure — backend
+ * down, 404, off-contract body — throws; the demo page renders a
+ * labeled error state and never invents members.
+ */
+export async function fetchDemoMembers(client = createDemoAxios()) {
+  const response = await client.get(DEMO_MEMBERS_PATH)
+  const rows = response.data
+  if (!Array.isArray(rows)) throw offContract('demo members')
+  return rows.map((row) => {
+    if (
+      !row ||
+      typeof row.user_id !== 'string' ||
+      typeof row.display_name !== 'string'
+    ) {
+      throw offContract('demo members')
+    }
+    return {
+      userId: row.user_id,
+      displayName: row.display_name,
+      homeMetro: typeof row.home_metro === 'string' ? row.home_metro : '',
+    }
+  })
+}
+
+/**
+ * A demo feed client for one member, mirroring liveFeedClient
+ * method for method. Switching members means building a new
+ * client (new X-Demo-Member header) and re-mounting the screens,
+ * so every read and write lands as the selected member.
+ */
+export function createDemoFeedClient(memberId = null, httpClient = null) {
+  const client = httpClient || createDemoAxios(memberId)
+  return {
+    fetchFeed: (opts) => fetchFeed(client, opts),
+    fetchVideoFeed: () => fetchVideoFeed(client),
+    createPost: (args) => createPost(client, args),
+    fetchComments: (postId) => fetchComments(client, postId),
+    createComment: (postId, body) => createComment(client, postId, body),
+    addReaction: (postId, kind) => addReaction(client, postId, kind),
+    removeReaction: (postId, kind) => removeReaction(client, postId, kind),
+    fetchGroups: () => fetchGroups(client),
+    joinGroup: (groupId) => joinGroup(client, groupId),
+    fetchListings: () => fetchListings(client),
+    fetchMyProfile: () => fetchMyProfile(client),
+    fetchNotifications: () => fetchNotifications(client),
+    fetchProfile: (userId) => fetchProfile(client, userId),
+    fetchLocalMembers: () => fetchLocalMembers(client),
+    followMember: (userId) => followMember(client, userId),
+    unfollowMember: (userId) => unfollowMember(client, userId),
+    repostPost: (postId) => repostPost(client, postId),
+    uploadMedia: (file) => uploadMedia(client, file),
+    async markAllNotificationsRead() {
+      await client.post(`${NOTIFICATIONS_PATH}/read-all`, {})
+      return fetchNotifications(client)
+    },
+  }
 }
 
 /**
