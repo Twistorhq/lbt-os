@@ -19,6 +19,19 @@ export function formatRelativeTime(iso, s, now = Date.now()) {
 
 const REACTION_LABELS = { like: 'like', congrats: 'congrats', celebrate: 'celebrate' }
 
+// TW-1828: the report categories a member can pick, in the backend's
+// ReportCreate vocabulary. Labels live in the strings catalog.
+export const REPORT_CATEGORIES = [
+  'harassment',
+  'threats',
+  'unsafe_behavior',
+  'sexual_misconduct',
+  'fraud',
+  'identity_mismatch',
+  'age_misrating',
+  'other_serious',
+]
+
 /** The media block of a post: videos playable inline, then photos. */
 function PostMedia({ post }) {
   const videos = post.mediaRefs.filter(isVideoRef)
@@ -88,6 +101,12 @@ function PostMedia({ post }) {
  * same contract: known state renders Follow / Following, and a
  * not-live answer surfaces as a note, never a fake toggle.
  *
+ * TW-1828 adds the safety pair under More: Report files to the
+ * Safety Desk queue (POST /social/reports) with a category and the
+ * member's own words, and Block (POST /social/blocks) ends follows
+ * both ways and drops the person from this feed. Both say plainly
+ * when they did not go through; neither fakes a success.
+ *
  * Prepared by Twistor Holdings LLC
  */
 export default function SocPostCard({
@@ -99,7 +118,9 @@ export default function SocPostCard({
   client,
   onPostUpdated,
   onReposted,
+  onRepostUndone,
   onProfileUpdated,
+  onBlocked,
 }) {
   const s = getStrings(locale).feed
   const [commentsOpen, setCommentsOpen] = useState(false)
@@ -113,6 +134,13 @@ export default function SocPostCard({
   const [repostNote, setRepostNote] = useState(null)
   const [followNote, setFollowNote] = useState(false)
   const [followBusy, setFollowBusy] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [reportOpen, setReportOpen] = useState(false)
+  const [reportCategory, setReportCategory] = useState('harassment')
+  const [reportText, setReportText] = useState('')
+  const [reportState, setReportState] = useState('idle')
+  const [blockConfirm, setBlockConfirm] = useState(false)
+  const [blockState, setBlockState] = useState('idle')
 
   const isMine = Boolean(me && post.authorId === me.userId)
   const authorProfile = profiles ? profiles[post.authorId] : null
@@ -213,6 +241,31 @@ export default function SocPostCard({
     setBusy(true)
     setRepostNote(null)
     setActionError(false)
+    // TW-1828: a pressed Repost is a real toggle. A second tap undoes
+    // the repost (DELETE), instead of a POST the server refuses.
+    if (carried.viewerReposted && typeof client.undoRepost === 'function') {
+      try {
+        const root = await client.undoRepost(carried.id)
+        setRepostNote(s.repostUndone)
+        if (onPostUpdated) {
+          if (post.repostOf) {
+            onPostUpdated({ ...post, repostOf: root })
+          } else {
+            onPostUpdated({
+              ...post,
+              repostCount: root.repostCount,
+              viewerReposted: false,
+            })
+          }
+        }
+        if (onRepostUndone) onRepostUndone(carried.id)
+      } catch {
+        setActionError(true)
+      } finally {
+        setBusy(false)
+      }
+      return
+    }
     try {
       const result = await client.repostPost(carried.id)
       if (result.status === 'not-live') {
@@ -265,6 +318,45 @@ export default function SocPostCard({
       setActionError(true)
     } finally {
       setFollowBusy(false)
+    }
+  }
+
+  const safetyTargetId = carried.authorId
+  const canReport = Boolean(client && typeof client.reportPost === 'function')
+  const canBlock =
+    Boolean(client && typeof client.blockMember === 'function') &&
+    Boolean(safetyTargetId) &&
+    !(me && safetyTargetId === me.userId)
+
+  async function submitReport() {
+    const description = reportText.trim()
+    if (!description || reportState === 'sending') return
+    setReportState('sending')
+    try {
+      await client.reportPost({
+        postId: carried.id,
+        authorId: safetyTargetId,
+        category: reportCategory,
+        description,
+      })
+      setReportState('sent')
+      setReportOpen(false)
+      setReportText('')
+    } catch {
+      setReportState('failed')
+    }
+  }
+
+  async function confirmBlock() {
+    if (blockState === 'sending') return
+    setBlockState('sending')
+    try {
+      await client.blockMember(safetyTargetId)
+      setBlockState('done')
+      setBlockConfirm(false)
+      if (onBlocked) onBlocked(safetyTargetId)
+    } catch {
+      setBlockState('failed')
     }
   }
 
@@ -378,7 +470,135 @@ export default function SocPostCard({
         <button type="button" className="soc-card__action" onClick={share}>
           {s.share}
         </button>
+        {canReport || canBlock ? (
+          <button
+            type="button"
+            className="soc-card__action"
+            aria-expanded={moreOpen}
+            data-action="more"
+            onClick={() => setMoreOpen((v) => !v)}
+          >
+            {s.more}
+          </button>
+        ) : null}
       </div>
+      {moreOpen ? (
+        <div className="soc-card__safety" role="group" aria-label={s.more}>
+          {canReport ? (
+            <button
+              type="button"
+              className="soc-btn soc-btn--secondary soc-btn--sm"
+              aria-expanded={reportOpen}
+              data-action="report"
+              onClick={() => {
+                setReportOpen((v) => !v)
+                setReportState('idle')
+              }}
+            >
+              {s.reportPost}
+            </button>
+          ) : null}
+          {canBlock ? (
+            <button
+              type="button"
+              className="soc-btn soc-btn--danger-quiet soc-btn--sm"
+              data-action="block"
+              onClick={() => {
+                setBlockConfirm(true)
+                setBlockState('idle')
+              }}
+            >
+              {s.blockMember}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {reportOpen ? (
+        <div className="soc-card__report">
+          <label className="soc-card__field" htmlFor={`soc-report-cat-${post.id}`}>
+            {s.reportCategoryLabel}
+          </label>
+          <select
+            id={`soc-report-cat-${post.id}`}
+            className="soc-composer__select"
+            value={reportCategory}
+            onChange={(e) => setReportCategory(e.target.value)}
+          >
+            {REPORT_CATEGORIES.map((c) => (
+              <option key={c} value={c}>
+                {s.reportCategories[c]}
+              </option>
+            ))}
+          </select>
+          <label className="soc-card__field" htmlFor={`soc-report-text-${post.id}`}>
+            {s.reportDetailsLabel}
+          </label>
+          <textarea
+            id={`soc-report-text-${post.id}`}
+            className="soc-composer__input"
+            rows={3}
+            maxLength={4000}
+            value={reportText}
+            onChange={(e) => setReportText(e.target.value)}
+          />
+          <div className="soc-card__report-row">
+            <button
+              type="button"
+              className="soc-btn soc-btn--primary soc-btn--sm"
+              disabled={reportText.trim().length === 0 || reportState === 'sending'}
+              onClick={submitReport}
+            >
+              {reportState === 'sending' ? s.reportSending : s.reportSend}
+            </button>
+            <button
+              type="button"
+              className="soc-btn soc-btn--secondary soc-btn--sm"
+              onClick={() => setReportOpen(false)}
+            >
+              {s.cancel}
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {reportState === 'sent' ? (
+        <p className="soc-card__share-note" role="status">
+          {s.reportSent}
+        </p>
+      ) : null}
+      {reportState === 'failed' ? (
+        <p className="soc-card__share-note" role="alert">
+          {s.reportFailed}
+        </p>
+      ) : null}
+      {blockConfirm ? (
+        <div className="soc-card__report" role="alertdialog" aria-label={s.blockMember}>
+          <p className="soc-body">
+            {fill(s.blockConfirm, { name: carriedAuthorLabel })}
+          </p>
+          <div className="soc-card__report-row">
+            <button
+              type="button"
+              className="soc-btn soc-btn--danger soc-btn--sm"
+              disabled={blockState === 'sending'}
+              onClick={confirmBlock}
+            >
+              {s.blockConfirmAction}
+            </button>
+            <button
+              type="button"
+              className="soc-btn soc-btn--secondary soc-btn--sm"
+              onClick={() => setBlockConfirm(false)}
+            >
+              {s.cancel}
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {blockState === 'failed' ? (
+        <p className="soc-card__share-note" role="alert">
+          {s.blockFailed}
+        </p>
+      ) : null}
       {repostNote ? (
         <p className="soc-card__share-note" role="status">
           {repostNote}

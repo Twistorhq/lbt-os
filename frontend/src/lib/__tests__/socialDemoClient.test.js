@@ -39,6 +39,14 @@ const EXPECTED_METHODS = [
   'unfollowMember',
   'repostPost',
   'uploadMedia',
+  'searchSocial',
+  'undoRepost',
+  'fetchPost',
+  'markNotificationRead',
+  'reportPost',
+  'blockMember',
+  'fetchTrustedContacts',
+  'addTrustedContact',
   'markAllNotificationsRead',
 ]
 
@@ -151,5 +159,76 @@ describe('fetchDemoMembers', () => {
       throw new Error('network unreachable')
     })
     await expect(fetchDemoMembers(http)).rejects.toThrow('network unreachable')
+  })
+
+})
+
+describe('TW-1828 member actions on the demo client', () => {
+  it('search, report, block, read, and contacts hit their real routes', async () => {
+    const http = stubClient(async (method, path) => {
+      if (method === 'get' && path === '/social/search') {
+        return { status: 200, data: { people: [], groups: [], nights: [] } }
+      }
+      if (method === 'post' && path === '/social/reports') return { status: 201, data: {} }
+      if (method === 'post' && path === '/social/blocks') return { status: 201, data: {} }
+      if (method === 'post' && path === '/social/notifications/n-1/read') {
+        return { status: 200, data: {} }
+      }
+      if (method === 'get' && path === '/social/notifications') {
+        return { status: 200, data: [] }
+      }
+      if (path === '/social/me/trusted-contacts') {
+        return method === 'get' ? { status: 200, data: [] } : { status: 201, data: {} }
+      }
+      throw new Error(`unexpected ${method} ${path}`)
+    })
+    const client = createDemoFeedClient('u-jordan', http)
+    await expect(client.searchSocial('a')).resolves.toMatchObject({ status: 'idle' })
+    await expect(client.searchSocial('alex')).resolves.toEqual({
+      status: 'ready',
+      people: [],
+      groups: [],
+      nights: [],
+    })
+    await client.reportPost({
+      postId: 'p-1',
+      authorId: 'u-2',
+      category: 'harassment',
+      description: 'rude',
+    })
+    await client.blockMember('u-2')
+    await client.markNotificationRead('n-1')
+    await client.addTrustedContact({ name: 'Sam', channel: '+13035550100' })
+    expect(http.calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      'get /social/search',
+      'post /social/reports',
+      'post /social/blocks',
+      'post /social/notifications/n-1/read',
+      'get /social/notifications',
+      'post /social/me/trusted-contacts',
+      'get /social/me/trusted-contacts',
+    ])
+    expect(http.calls[0].arg).toEqual({ params: { q: 'alex' } })
+    expect(http.calls[1].arg).toEqual({
+      target_type: 'post',
+      target_id: 'p-1',
+      subject_user_id: 'u-2',
+      category: 'harassment',
+      description: 'rude',
+    })
+    expect(http.calls[2].arg).toEqual({ user_id: 'u-2' })
+    expect(http.calls[5].arg).toEqual({
+      contact_name: 'Sam',
+      contact_channel: '+13035550100',
+      relationship: null,
+    })
+  })
+
+  it('a failed search is an error state, never a fake empty result', async () => {
+    const http = stubClient(async () => {
+      throw Object.assign(new Error('boom'), { response: { status: 500 } })
+    })
+    const client = createDemoFeedClient('u-jordan', http)
+    await expect(client.searchSocial('alex')).resolves.toEqual({ status: 'error' })
   })
 })

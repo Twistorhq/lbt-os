@@ -62,6 +62,11 @@ export const FOLLOWS_PATH = '/social/follows'
 export const MY_PROFILE_PATH = '/social/profiles/me'
 export const NOTIFICATIONS_PATH = '/social/notifications'
 export const MEDIA_PATH = '/social/media'
+export const SEARCH_PATH = '/social/search'
+export const REPORTS_PATH = '/social/reports'
+export const BLOCKS_PATH = '/social/blocks'
+export const TRUSTED_CONTACTS_PATH = '/social/me/trusted-contacts'
+export const SEARCH_MIN_CHARS = 2
 export const DEMO_MEMBERS_PATH = '/social/demo/members'
 export const DEMO_BASE_URL = '/api/v1'
 export const DEMO_MEMBER_HEADER = 'X-Demo-Member'
@@ -171,10 +176,28 @@ export async function fetchListings(client = api) {
 export async function fetchMyProfile(client = api) {
   const response = await client.get(MY_PROFILE_PATH)
   const data = response.data || {}
-  return {
+  const me = {
     userId: typeof data.user_id === 'string' ? data.user_id : '',
     displayName: typeof data.display_name === 'string' ? data.display_name : '',
+    homeMetro: typeof data.home_metro === 'string' ? data.home_metro : '',
+    bio: typeof data.bio === 'string' ? data.bio : '',
   }
+  // TW-1828: the member card's follow counts come from the member's
+  // own public profile read (ProfileOut carries no counts). A failed
+  // count read leaves the counts off; the card never invents them.
+  if (me.userId) {
+    try {
+      const res = await client.get(`${PROFILES_PATH}/${me.userId}`)
+      const pub = normalizeProfile(res.data)
+      if (pub) {
+        me.followerCount = pub.followerCount
+        me.followingCount = pub.followingCount
+      }
+    } catch {
+      // counts stay absent
+    }
+  }
+  return me
 }
 
 /**
@@ -315,6 +338,110 @@ export async function uploadMedia(client = api, file) {
 }
 
 /**
+ * Member search (TW-1828): GET /social/search?q=. Resolves to a
+ * typed result so the top bar renders honest states:
+ * { status: 'ready', people, groups, nights } on success (each list
+ * normalized through the same normalizers the feed uses), or
+ * { status: 'error' } for any failure. A query under the minimum
+ * never leaves the client.
+ */
+export async function searchSocial(client = api, query) {
+  const q = (query || '').trim()
+  if (q.length < SEARCH_MIN_CHARS) {
+    return { status: 'idle', people: [], groups: [], nights: [] }
+  }
+  try {
+    const response = await client.get(SEARCH_PATH, { params: { q } })
+    const data = response.data || {}
+    const people = normalizeProfiles(data.people)
+    const groups = normalizeGroups(data.groups)
+    const nights = normalizeListings(data.nights)
+    if (!people || !groups || !nights) return { status: 'error' }
+    return { status: 'ready', people, groups, nights }
+  } catch {
+    return { status: 'error' }
+  }
+}
+
+/**
+ * Undo a repost (DELETE /social/posts/{id}/repost, TW-1824 route).
+ * Resolves to the ROOT post as the server now counts it, so the
+ * card's Repost toggle is a real toggle, never a 409 on a second tap.
+ */
+export async function undoRepost(client = api, postId) {
+  const response = await client.delete(`${POSTS_PATH}/${postId}/repost`)
+  const post = normalizePost(response.data)
+  if (!post) throw offContract('repost undo')
+  return post
+}
+
+/**
+ * One post by id (GET /social/posts/{id}): the read behind a shared
+ * link (/social?post=<id>). The same view rules as the feed bind;
+ * a post the viewer may not see answers not-found, typed here so
+ * the screen can say the post is unavailable.
+ */
+export async function fetchPost(client = api, postId) {
+  try {
+    const response = await client.get(`${POSTS_PATH}/${postId}`)
+    const post = normalizePost(response.data)
+    if (!post) return { status: 'error', post: null }
+    return { status: 'ready', post }
+  } catch (err) {
+    if (isNotFound(err)) return { status: 'unavailable', post: null }
+    return { status: 'error', post: null }
+  }
+}
+
+/** Mark one inbox row read (POST /social/notifications/{id}/read). */
+export async function markNotificationRead(client = api, notificationId) {
+  await client.post(`${NOTIFICATIONS_PATH}/${notificationId}/read`, {})
+  return fetchNotifications(client)
+}
+
+/**
+ * Report a post (POST /social/reports): lands in rsn_reports, the
+ * queue the Safety Desk triages. Throws on failure so the card can
+ * say the report did not go through; never a fake success.
+ */
+export async function reportPost(client = api, { postId, authorId, category, description }) {
+  const response = await client.post(REPORTS_PATH, {
+    target_type: 'post',
+    target_id: postId,
+    subject_user_id: authorId || null,
+    category,
+    description,
+  })
+  return response.data
+}
+
+/** Block a member (POST /social/blocks). Blocking severs follows both ways. */
+export async function blockMember(client = api, userId) {
+  const response = await client.post(BLOCKS_PATH, { user_id: userId })
+  return response.data
+}
+
+/** Trusted contacts (TW-1496 routes): the safety net's people. */
+export async function fetchTrustedContacts(client = api) {
+  const response = await client.get(TRUSTED_CONTACTS_PATH)
+  if (!Array.isArray(response.data)) throw offContract('trusted contacts')
+  return response.data.map((row) => ({
+    id: String(row.id),
+    contactName: typeof row.contact_name === 'string' ? row.contact_name : '',
+    relationship: typeof row.relationship === 'string' ? row.relationship : '',
+  }))
+}
+
+export async function addTrustedContact(client = api, { name, channel, relationship }) {
+  await client.post(TRUSTED_CONTACTS_PATH, {
+    contact_name: name,
+    contact_channel: channel,
+    relationship: relationship || null,
+  })
+  return fetchTrustedContacts(client)
+}
+
+/**
  * The live client as one injectable object, the shape every feed
  * component consumes. Tests and previews inject a fixture-backed
  * client instead; the default is always this.
@@ -338,6 +465,14 @@ export const liveFeedClient = {
   unfollowMember: (userId) => unfollowMember(api, userId),
   repostPost: (postId) => repostPost(api, postId),
   uploadMedia: (file) => uploadMedia(api, file),
+  searchSocial: (q) => searchSocial(api, q),
+  undoRepost: (postId) => undoRepost(api, postId),
+  fetchPost: (postId) => fetchPost(api, postId),
+  markNotificationRead: (id) => markNotificationRead(api, id),
+  reportPost: (args) => reportPost(api, args),
+  blockMember: (userId) => blockMember(api, userId),
+  fetchTrustedContacts: () => fetchTrustedContacts(api),
+  addTrustedContact: (args) => addTrustedContact(api, args),
   async markAllNotificationsRead() {
     await api.post(`${NOTIFICATIONS_PATH}/read-all`, {})
     return fetchNotifications(api)
@@ -419,6 +554,14 @@ export function createDemoFeedClient(memberId = null, httpClient = null) {
     unfollowMember: (userId) => unfollowMember(client, userId),
     repostPost: (postId) => repostPost(client, postId),
     uploadMedia: (file) => uploadMedia(client, file),
+    searchSocial: (q) => searchSocial(client, q),
+    undoRepost: (postId) => undoRepost(client, postId),
+    fetchPost: (postId) => fetchPost(client, postId),
+    markNotificationRead: (id) => markNotificationRead(client, id),
+    reportPost: (args) => reportPost(client, args),
+    blockMember: (userId) => blockMember(client, userId),
+    fetchTrustedContacts: () => fetchTrustedContacts(client),
+    addTrustedContact: (args) => addTrustedContact(client, args),
     async markAllNotificationsRead() {
       await client.post(`${NOTIFICATIONS_PATH}/read-all`, {})
       return fetchNotifications(client)
@@ -515,7 +658,15 @@ export function createFixtureFeedClient(
     return Boolean(g) && g.viewer_membership_status === 'active'
   }
 
+  function isBlockedPair(otherId) {
+    return (backend.blocks || []).some(
+      ([a, b]) =>
+        (a === memberId && b === otherId) || (a === otherId && b === memberId),
+    )
+  }
+
   function visibleInFeed(post) {
+    if (isBlockedPair(post.author_id)) return false
     if (post.repost_of_id) {
       return post.author_id === memberId || myFollows().has(post.author_id)
     }
@@ -729,6 +880,82 @@ export function createFixtureFeedClient(
       }
       backend.posts = [repost, ...backend.posts]
       return { status: 'ready', post: normalizePost(postOut(repost)) }
+    },
+    async searchSocial(query) {
+      const q = (query || '').trim().toLowerCase()
+      if (q.length < SEARCH_MIN_CHARS) {
+        return { status: 'idle', people: [], groups: [], nights: [] }
+      }
+      const hit = (...fields) =>
+        fields.some((f) => typeof f === 'string' && f.toLowerCase().includes(q))
+      const people = Object.values(backend.members)
+        .filter((m) => m.user_id !== memberId)
+        .filter((m) => !isBlockedPair(m.user_id))
+        .filter((m) => hit(m.display_name))
+        .map((m) => normalizeProfile(profileOut(m)))
+      const groups = normalizeGroups(
+        backend.groups.filter((g) => hit(g.name, g.description, g.category)),
+      )
+      const nights = normalizeListings(
+        FIXTURE_FEED.listings.filter((l) =>
+          hit(l.title, l.venue_name, l.neighborhood, l.city),
+        ),
+      )
+      return { status: 'ready', people, groups, nights }
+    },
+    async undoRepost(postId) {
+      const target = backend.posts.find((p) => p.id === postId)
+      const rootId = target ? target.repost_of_id || target.id : postId
+      backend.posts = backend.posts.filter(
+        (p) => !(p.repost_of_id === rootId && p.author_id === memberId),
+      )
+      const root = backend.posts.find((p) => p.id === rootId)
+      if (!root) throw new Error('not found')
+      return normalizePost(postOut(root))
+    },
+    async fetchPost(postId) {
+      const post = backend.posts.find((p) => p.id === postId)
+      if (!post || !visibleInFeed(post)) return { status: 'unavailable', post: null }
+      return { status: 'ready', post: normalizePost(postOut(post)) }
+    },
+    async markNotificationRead(id) {
+      const rows = backend.notificationsByMember[memberId] || []
+      backend.notificationsByMember[memberId] = rows.map((n) =>
+        n.id === id ? { ...n, read: true } : n,
+      )
+      return {
+        status: 'ready',
+        notifications: normalizeNotifications(
+          backend.notificationsByMember[memberId],
+        ),
+      }
+    },
+    async reportPost({ postId, authorId, category, description }) {
+      backend.reports = [
+        ...(backend.reports || []),
+        { id: nextId('report'), postId, authorId, category, description },
+      ]
+      return { status: 'submitted' }
+    },
+    async blockMember(userId) {
+      backend.blocks = [...(backend.blocks || []), [memberId, userId]]
+      if (backend.follows[memberId]) backend.follows[memberId].delete(userId)
+      if (backend.follows[userId]) backend.follows[userId].delete(memberId)
+      return { blocked_id: userId }
+    },
+    async fetchTrustedContacts() {
+      return (backend.trustedContacts || []).map((c) => ({ ...c }))
+    },
+    async addTrustedContact({ name, relationship }) {
+      backend.trustedContacts = [
+        ...(backend.trustedContacts || []),
+        {
+          id: nextId('contact'),
+          contactName: name,
+          relationship: relationship || '',
+        },
+      ]
+      return backend.trustedContacts.map((c) => ({ ...c }))
     },
     async uploadMedia(file) {
       const name = (file && file.name) || ''
