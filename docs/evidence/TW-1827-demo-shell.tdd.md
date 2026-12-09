@@ -80,6 +80,29 @@ playback identity for fan-out duplicates is a follow-up call.
   and SocShell green inside the full run.
 - Full frontend suite: 297/297 (295 on main + 2 new). Vite build
   clean.
+
+## Gate round: Rosa HOLD, fixed
+
+Rosa's gate reproduced a third path through the same defect
+class: `handlePostUpdated` preserved the chain annotation only
+one way. `SocPostCard` builds update payloads by spreading the
+card's own post, so an update issued FROM a fan-out card carried
+that card's `repostedById` onto the plain original entry —
+changing the original's entry key and recreating the duplicate.
+Her repro: comment on the repost entry → both cards render the
+chain line, 1 duplicate-key warning.
+
+Fix: the annotation pin is now symmetric. Every non-embed entry
+keeps its OWN `repostedById`/`repostedByName` through any update;
+embed entries still take the payload whole (their repostOf embed
+carries the repost path's count bumps). A third regression case
+pins Rosa's exact path (comment from the fan-out card: both
+entries survive, counts move on both, chain stays on exactly
+one, zero key warnings) and was verified to FAIL against the
+pre-fix `handlePostUpdated` and pass with the fix.
+
+Re-proof after the fix round: full frontend suite 298/298,
+vite build clean, Chromium demo pass still 17/17.
 - Real-Chromium pass against the demo entry with the demo backend
   up (merged launcher, this worktree): **17/17**, at 1440px and
   390px. Desktop: top bar + wordmark, three columns in order,

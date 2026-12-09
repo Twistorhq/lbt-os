@@ -264,19 +264,24 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
     setPosts((prev) =>
       prev.map((p) => {
         if (p.id !== updated.id) return p
-        // A fan-out entry is the root post annotated with its
-        // reposter (TW-1824); the annotation belongs to the entry,
-        // not the post. An update to the root (fresh counts from a
-        // reaction or comment) must land on every entry for that
-        // post without stripping any entry's chain line (TW-1827).
-        if (p.repostedById && !p.repostOf) {
-          return {
-            ...updated,
-            repostedById: p.repostedById,
-            repostedByName: p.repostedByName,
-          }
+        // The chain annotation belongs to the entry, not the post
+        // (TW-1827). A fan-out entry is the root post annotated
+        // with its reposter, and SocPostCard builds its update
+        // payloads by spreading the card's own post — so an update
+        // issued from any entry for a post must land on every
+        // entry for that post while each entry keeps its OWN
+        // annotation. Pinning only one way let a fan-out card's
+        // payload stamp its reposter onto the original entry,
+        // changing that entry's key and recreating the duplicate
+        // (Rosa's TW-1827 HOLD). Embed entries take the payload
+        // whole: their repostOf embed is part of the update (the
+        // repost path bumps the embed's counts through it).
+        if (p.repostOf) return updated
+        return {
+          ...updated,
+          repostedById: p.repostedById,
+          repostedByName: p.repostedByName,
         }
-        return updated
       }),
     )
   }
