@@ -41,6 +41,13 @@ from datetime import datetime, timedelta
 APPEAL_ACK_SLA = timedelta(hours=24)
 APPEAL_DECISION_SLA = timedelta(days=7)
 
+# TW-945 item 2: a decided appeal may be re-filed at most once, and
+# only after a cooldown from the decision. Without this, a decided
+# target could be re-appealed indefinitely, burning the lead queue.
+APPEAL_REFILE_COOLDOWN = timedelta(days=30)
+APPEAL_MAX_PER_TARGET = 2
+DECIDED_APPEAL_STATUSES = frozenset({"upheld", "overturned", "modified"})
+
 AMBASSADOR_BYPASS_CATEGORIES = frozenset(
     {"threats", "sexual_misconduct", "identity_fraud"}
 )
