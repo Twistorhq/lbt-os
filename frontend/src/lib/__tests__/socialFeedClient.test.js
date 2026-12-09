@@ -97,15 +97,36 @@ describe('follow / unfollow ride the backend /follows contract', () => {
   })
 
   it('a 404 from the follows routes throws (unavailable member), never a not-live result', async () => {
-    const client = stubClient(async () => {
+    // Only the write throws; the profile re-read would succeed, so
+    // a not-live result here could only come from the write path
+    // being (wrongly) mapped.
+    const client = stubClient(async (method, path) => {
+      if (method === 'get') {
+        return { status: 200, data: profileWire('u-gone', false) }
+      }
       throw httpError(404)
     })
     await expect(followMember(client, 'u-gone')).rejects.toMatchObject({
       response: { status: 404 },
     })
+    expect(client.calls).toHaveLength(1)
     await expect(unfollowMember(client, 'u-gone')).rejects.toMatchObject({
       response: { status: 404 },
     })
+    expect(client.calls).toHaveLength(2)
+  })
+
+  it('a 500 from the follows routes throws too', async () => {
+    const client = stubClient(async (method, path) => {
+      if (method === 'get') {
+        return { status: 200, data: profileWire('u-casey', true) }
+      }
+      throw httpError(500)
+    })
+    await expect(followMember(client, 'u-casey')).rejects.toMatchObject({
+      response: { status: 500 },
+    })
+    expect(client.calls).toHaveLength(1)
   })
 
   it('never calls the retired /profiles/{id}/follow paths', async () => {
@@ -170,6 +191,16 @@ describe('local member directory typed states', () => {
       data: { members: [] },
     }))
     await expect(fetchLocalMembers(offContract)).resolves.toEqual({
+      status: 'error',
+      members: [],
+    })
+  })
+
+  it('a network failure (no response at all) also resolves to the typed error result', async () => {
+    const client = stubClient(async () => {
+      throw new Error('network unreachable')
+    })
+    await expect(fetchLocalMembers(client)).resolves.toEqual({
       status: 'error',
       members: [],
     })

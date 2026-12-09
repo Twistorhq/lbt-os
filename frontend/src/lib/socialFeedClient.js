@@ -193,9 +193,11 @@ export async function fetchNotifications(client = api) {
 }
 
 /**
- * Public profile read (proposed, TW-1824). Same NOT_LIVE typing as
- * the notifications inbox: { status: 'ready', profile } or
- * { status: 'not-live', profile: null }.
+ * Public profile read (TW-1824, live on the merged backend). Same
+ * typed-result shape as the notifications inbox: { status:
+ * 'ready', profile } or { status: 'not-live', profile: null } on
+ * a 404, which on this live route names a member who is blocked,
+ * banned, or has no profile yet.
  */
 export async function fetchProfile(client = api, userId) {
   try {
@@ -264,10 +266,12 @@ export async function unfollowMember(client = api, userId) {
 }
 
 /**
- * Repost with follower fan-out (proposed, TW-1824). On success the
- * server has created the repost AND pushed it onto the feeds of
- * everyone who follows the viewer; the client just renders what
- * comes back. 404 maps to NOT_LIVE like every other gap.
+ * Repost with follower fan-out (TW-1824, live on the merged
+ * backend). On success the server has created the repost AND
+ * pushed it onto the feeds of everyone who follows the viewer;
+ * the client just renders what comes back. A 404 maps to the
+ * typed NOT_LIVE result, the shape the surfaces already render
+ * for a target that answers as unavailable.
  */
 export async function repostPost(client = api, postId) {
   try {
@@ -282,11 +286,12 @@ export async function repostPost(client = api, postId) {
 }
 
 /**
- * Media upload (proposed, TW-1824): one file in, one media ref out,
- * the ref the posts contract already accepts in media_refs. While
- * the endpoint is missing this throws a NOT_LIVE error so the
- * composer can say uploads are not live instead of faking an
- * attachment.
+ * Media upload (TW-1824): one file in, one media ref out, the ref
+ * the posts contract already accepts in media_refs. The endpoint
+ * is live on the merged backend; its response key alignment
+ * (media_ref vs the ref read here) is Dre's alias round, recorded
+ * on TW-1824. A 404 throws a NOT_LIVE error so the composer can
+ * say uploads are not live instead of faking an attachment.
  */
 export async function uploadMedia(client = api, file) {
   const form = new FormData()
