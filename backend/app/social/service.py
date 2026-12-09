@@ -98,6 +98,13 @@ class ConflictError(SocialError):
     pass
 
 
+class ValidationError(SocialError):
+    """A member-supplied payload failed content validation (the
+    media upload's type / signature / size checks, TW-1823). The
+    router maps it to 400; it is a refusal of the bytes, not of
+    the member."""
+
+
 # ---------------------------------------------------------------------------
 # Constants (spec Sections 5.8-5.10, 7.5, 7.7; reward catalog values)
 # ---------------------------------------------------------------------------
@@ -428,6 +435,24 @@ def _blocked_between(db, a, b) -> bool:
     )
 
 
+def _follow_row(db, follower_id, followee_id) -> dict | None:
+    return _fetch_one(
+        db,
+        "rsn_follows",
+        follower_id=str(follower_id),
+        followee_id=str(followee_id),
+    )
+
+
+def _sever_follows(db, a, b) -> None:
+    """Delete any follow rows between the pair, in both directions
+    (TW-1824). Called when a block lands; see block_member."""
+    for follower, followee in ((a, b), (b, a)):
+        row = _follow_row(db, follower, followee)
+        if row is not None:
+            _delete_by_id(db, "rsn_follows", row["id"])
+
+
 def _is_close_friend(db, owner_id, friend_id) -> bool:
     return (
         _fetch_one(
@@ -504,22 +529,27 @@ def block_member(db, user_id: UUID, payload: models.BlockCreate, *, now=None) ->
     if target == ctx.user_id:
         raise ConflictError("a member cannot block themselves")
     existing = _fetch_one(db, "rsn_blocks", blocker_id=ctx.user_id, blocked_id=target)
-    if existing is not None:
-        # Idempotent: a second block of the same member returns the
-        # row that already enforces it (the table is UNIQUE on the
-        # pair, so a blind insert would fail against the real DB).
-        return _block_out(existing)
-    row = _insert(
-        db,
-        "rsn_blocks",
-        {
-            "id": str(uuid4()),
-            "blocker_id": ctx.user_id,
-            "blocked_id": target,
-            "created_at": _resolve_now(now),
-        },
-    )
-    return _block_out(row)
+    if existing is None:
+        existing = _insert(
+            db,
+            "rsn_blocks",
+            {
+                "id": str(uuid4()),
+                "blocker_id": ctx.user_id,
+                "blocked_id": target,
+                "created_at": _resolve_now(now),
+            },
+        )
+    # TW-1824: a block severs the follow graph in both directions.
+    # The pair is mutually invisible on every read path already;
+    # leaving follow rows standing would let an unblock silently
+    # restore an audience the blocker never re-chose, and would
+    # keep fan-out edges alive underneath the block.
+    _sever_follows(db, ctx.user_id, target)
+    # Idempotent: a second block of the same member returns the
+    # row that already enforces it (the table is UNIQUE on the
+    # pair, so a blind insert would fail against the real DB).
+    return _block_out(existing)
 
 
 def unblock_member(db, user_id: UUID, blocked_id: UUID) -> dict:
@@ -857,6 +887,18 @@ def join_group(db, user_id: UUID, group_id: UUID, *, now=None) -> dict:
             "created_at": now,
         },
     )
+    if status == "active":
+        # TW-1823: group activity lands in the group creator's
+        # member inbox. A pending request is not yet activity.
+        _notify_member(
+            db,
+            group["created_by"],
+            ctx.user_id,
+            "group",
+            f"A member joined {group['name']}.",
+            group_id=group["id"],
+            now=now,
+        )
     return _membership_out(row)
 
 
@@ -3202,6 +3244,11 @@ def _post_out(db, post: dict, ctx: MemberContext) -> dict:
         if row.get("user_id") == ctx.user_id:
             viewer_kinds.append(row.get("kind"))
     comments = _fetch(db, "rsn_comments", post_id=post["id"])
+    # TW-1824: repost counts ride the post payload. A repost is a
+    # post row whose repost_of_id names its root; the count is the
+    # number of live repost rows pointing at this post, and the
+    # viewer's own repost state lets a card render its undo.
+    reposts = _fetch(db, "rsn_posts", repost_of_id=post["id"])
     return {
         "id": post["id"],
         "author_id": post["author_id"],
@@ -3215,7 +3262,37 @@ def _post_out(db, post: dict, ctx: MemberContext) -> dict:
         "reaction_counts": counts,
         "viewer_reactions": sorted(viewer_kinds),
         "comment_count": sum(1 for c in comments if c.get("status") == "published"),
+        "repost_count": len(reposts),
+        "viewer_reposted": any(
+            r.get("author_id") == ctx.user_id for r in reposts
+        ),
+        "repost_of_id": post.get("repost_of_id"),
+        "reposted_by_id": None,
+        "repost_id": None,
     }
+
+
+def _repost_entry_out(db, repost: dict, root: dict, ctx: MemberContext) -> dict:
+    """A feed entry for one repost (TW-1824): the root post's
+    payload, credited to the root's author, carrying the chain —
+    whose repost put it on this viewer's timeline, and when. The
+    entry's id stays the root post's id so comments and reactions
+    land on the original, never on the share row."""
+    out = _post_out(db, root, ctx)
+    out["repost_id"] = repost["id"]
+    out["reposted_by_id"] = repost["author_id"]
+    out["repost_created_at"] = _iso(repost.get("created_at"))
+    return out
+
+
+def _root_post(db, post: dict) -> dict:
+    """Resolve a post row to its root: a repost row resolves to
+    the original it points at; anything else is its own root."""
+    root_id = post.get("repost_of_id")
+    if not root_id:
+        return post
+    root = _fetch_one(db, "rsn_posts", id=str(root_id))
+    return root if root is not None else post
 
 
 def _can_view_post(db, ctx: MemberContext, post: dict) -> bool:
@@ -3381,21 +3458,62 @@ def list_feed(
     posts = _fetch(db, "rsn_posts")
     if group_id is not None:
         posts = [p for p in posts if p.get("group_id") == str(group_id)]
-    visible = [p for p in posts if _can_view_post(db, ctx, p)]
-    visible.sort(
-        key=lambda p: _parse_ts(p.get("created_at")) or _resolve_now(now),
-        reverse=True,
-    )
+    originals = [p for p in posts if not p.get("repost_of_id")]
+    visible = [p for p in originals if _can_view_post(db, ctx, p)]
+    entries: list[tuple[datetime, dict]] = [
+        (_parse_ts(p.get("created_at")) or _resolve_now(now), _post_out(db, p, ctx))
+        for p in visible
+    ]
+    # TW-1824 follower fan-out: a repost by a member the viewer
+    # follows (or by the viewer) puts the root post on the viewer's
+    # timeline at the repost's moment, credited to the root author
+    # with the chain visible. Fan-out never widens access: the
+    # viewer must independently pass _can_view_post on the root, a
+    # block between viewer and reposter kills the edge, and the
+    # viewer's own group ban on the root's group binds here too.
+    following_ids = {
+        r["followee_id"] for r in _fetch(db, "rsn_follows", follower_id=ctx.user_id)
+    }
+    roots_by_id = {p["id"]: p for p in originals}
+    for repost in posts:
+        if not repost.get("repost_of_id"):
+            continue
+        reposter_id = repost.get("author_id")
+        if reposter_id != ctx.user_id and reposter_id not in following_ids:
+            continue
+        if _blocked_between(db, ctx.user_id, reposter_id):
+            continue
+        root = roots_by_id.get(repost["repost_of_id"])
+        if root is None:
+            continue
+        if group_id is not None and root.get("group_id") != str(group_id):
+            continue
+        if root.get("group_id") and ctx.is_group_banned(root["group_id"]):
+            continue
+        if not _can_view_post(db, ctx, root):
+            continue
+        entries.append(
+            (
+                _parse_ts(repost.get("created_at")) or _resolve_now(now),
+                _repost_entry_out(db, repost, root, ctx),
+            )
+        )
+    entries.sort(key=lambda e: e[0], reverse=True)
     limit = max(1, min(int(limit), FEED_MAX_LIMIT))
-    return [_post_out(db, p, ctx) for p in visible[:limit]]
+    return [out for _ts, out in entries[:limit]]
 
 
 def get_post(db, viewer_user_id: UUID, post_id: UUID, *, now=None) -> dict:
     ctx = get_member_context(db, viewer_user_id)
     _require_not_banned(ctx)
     post = _fetch_one(db, "rsn_posts", id=str(post_id))
-    if post is None or not _can_view_post(db, ctx, post):
+    if post is None:
         raise NotFoundError()
+    root = _root_post(db, post)
+    if not _can_view_post(db, ctx, root):
+        raise NotFoundError()
+    if root["id"] != post["id"]:
+        return _repost_entry_out(db, post, root, ctx)
     return _post_out(db, post, ctx)
 
 
@@ -3435,6 +3553,16 @@ def create_comment(
             "created_at": now,
         },
     )
+    _notify_member(
+        db,
+        post["author_id"],
+        ctx.user_id,
+        "comment",
+        _activity_text(db, "commented on your post", post),
+        post_id=post["id"],
+        group_id=post.get("group_id"),
+        now=now,
+    )
     return _comment_out(row)
 
 
@@ -3473,6 +3601,7 @@ def add_reaction(db, user_id: UUID, post_id: UUID, kind: str, *, now=None) -> di
         if r.get("user_id") == ctx.user_id and r.get("kind") == kind
     ]
     if not existing:
+        now = _resolve_now(now)
         _insert(
             db,
             "rsn_reactions",
@@ -3481,8 +3610,18 @@ def add_reaction(db, user_id: UUID, post_id: UUID, kind: str, *, now=None) -> di
                 "post_id": post["id"],
                 "user_id": ctx.user_id,
                 "kind": kind,
-                "created_at": _resolve_now(now),
+                "created_at": now,
             },
+        )
+        _notify_member(
+            db,
+            post["author_id"],
+            ctx.user_id,
+            "like",
+            _activity_text(db, "liked your post", post),
+            post_id=post["id"],
+            group_id=post.get("group_id"),
+            now=now,
         )
     return _post_out(db, post, ctx)
 
@@ -3497,6 +3636,484 @@ def remove_reaction(db, user_id: UUID, post_id: UUID, kind: str) -> dict:
         if row.get("user_id") == ctx.user_id and row.get("kind") == kind:
             _delete_by_id(db, "rsn_reactions", row["id"])
     return _post_out(db, post, ctx)
+
+
+# ---------------------------------------------------------------------------
+# Member notifications inbox (TW-1823).
+#
+# rsn_member_notifications is the member's own in-app inbox:
+# activity on their posts and groups (reactions, comments,
+# reposts, joins) and on their follow graph. It is NOT
+# rsn_notifications: that table is the TW-1496 welfare-alert
+# outbox between the escalation path and the Notify delivery
+# worker, keyed by case and channel hash, and it is never read
+# on a member surface. The two share a word and nothing else.
+#
+# Rows are written by the activity paths themselves (create_comment,
+# add_reaction, join_group, repost_post, follow_member) through
+# _notify_member, which enforces the inbox's invariants in one
+# place: never notify a member about their own action, and never
+# notify across a block in either direction. Text is generated
+# server-side in the privacy-preserving shape the client contract
+# carries ("A member commented on your post in <group>."): the
+# actor is never named in the text, so a later block or ban cannot
+# turn an old inbox row into a leak.
+# ---------------------------------------------------------------------------
+
+NOTIFICATION_KINDS = ("like", "comment", "group", "event", "safety", "repost", "follow")
+NOTIFICATIONS_DEFAULT_LIMIT = 50
+NOTIFICATIONS_MAX_LIMIT = 100
+
+
+def _activity_text(db, verb: str, post: dict) -> str:
+    """The inbox line for post activity: 'A member <verb>.' with
+    the group named when the post lives in one the recipient can
+    place. The actor is deliberately never named (see header)."""
+    group = None
+    if post.get("group_id"):
+        group = _fetch_one(db, "rsn_groups", id=post["group_id"])
+    if group is not None:
+        return f"A member {verb} in {group['name']}."
+    return f"A member {verb}."
+
+
+def _notify_member(
+    db,
+    recipient_id,
+    actor_id,
+    kind: str,
+    text: str,
+    *,
+    post_id=None,
+    group_id=None,
+    now=None,
+) -> dict | None:
+    """Write one inbox row, or return None when the inbox's rules
+    suppress it: self-activity, or a block between actor and
+    recipient in either direction."""
+    if recipient_id is None or str(recipient_id) == str(actor_id):
+        return None
+    if _blocked_between(db, actor_id, recipient_id):
+        return None
+    return _insert(
+        db,
+        "rsn_member_notifications",
+        {
+            "id": str(uuid4()),
+            "user_id": str(recipient_id),
+            "actor_id": str(actor_id),
+            "kind": kind,
+            "text": text,
+            "post_id": str(post_id) if post_id else None,
+            "group_id": str(group_id) if group_id else None,
+            "read_at": None,
+            "created_at": _resolve_now(now),
+        },
+    )
+
+
+def _member_notification_out(row: dict) -> dict:
+    return {
+        "id": row["id"],
+        "kind": row["kind"],
+        "text": row["text"],
+        "post_id": row.get("post_id"),
+        "group_id": row.get("group_id"),
+        "actor_id": row.get("actor_id"),
+        "created_at": _iso(row.get("created_at")),
+        "read": row.get("read_at") is not None,
+    }
+
+
+def list_member_notifications(
+    db, user_id: UUID, *, limit: int = NOTIFICATIONS_DEFAULT_LIMIT, now=None
+) -> list[dict]:
+    ctx = get_member_context(db, user_id)
+    _require_not_banned(ctx)
+    if ctx.is_skeleton:
+        raise ForbiddenError("the inbox is a member surface: verification required")
+    rows = _fetch(db, "rsn_member_notifications", user_id=ctx.user_id)
+    rows.sort(
+        key=lambda r: _parse_ts(r.get("created_at")) or _resolve_now(now),
+        reverse=True,
+    )
+    limit = max(1, min(int(limit), NOTIFICATIONS_MAX_LIMIT))
+    return [_member_notification_out(r) for r in rows[:limit]]
+
+
+def mark_notification_read(
+    db, user_id: UUID, notification_id: UUID, *, now=None
+) -> dict:
+    ctx = get_member_context(db, user_id)
+    _require_not_banned(ctx)
+    row = _fetch_one(db, "rsn_member_notifications", id=str(notification_id))
+    # Another member's row answers exactly like a missing one: the
+    # inbox is private and its ids are not a directory.
+    if row is None or row.get("user_id") != ctx.user_id:
+        raise NotFoundError()
+    if row.get("read_at") is None:
+        updated = _update_by_id(
+            db,
+            "rsn_member_notifications",
+            row["id"],
+            {"read_at": _resolve_now(now)},
+        )
+        row = updated or row
+    return _member_notification_out(row)
+
+
+def mark_all_notifications_read(db, user_id: UUID, *, now=None) -> list[dict]:
+    ctx = get_member_context(db, user_id)
+    _require_not_banned(ctx)
+    if ctx.is_skeleton:
+        raise ForbiddenError("the inbox is a member surface: verification required")
+    now = _resolve_now(now)
+    for row in _fetch(db, "rsn_member_notifications", user_id=ctx.user_id):
+        if row.get("read_at") is None:
+            _update_by_id(db, "rsn_member_notifications", row["id"], {"read_at": now})
+    return list_member_notifications(db, user_id, now=now)
+
+
+# ---------------------------------------------------------------------------
+# The follow graph (TW-1824).
+#
+# rsn_follows is the member-to-member audience edge the repost
+# fan-out rides: following a member means their reposts land on
+# your timeline. The graph is member-safe by construction: a
+# follow is refused across a block in either direction (as the
+# restricted shell: the target answers like a member who is not
+# there), a block landing severs both directions (block_member),
+# and the follower/following reads never surface a member the
+# viewer is blocked against or who is platform-banned.
+# ---------------------------------------------------------------------------
+
+
+def _member_exists(db, user_id) -> bool:
+    return (
+        _fetch_one(db, "vfy_verification_states", user_id=str(user_id)) is not None
+        or _fetch_one(db, "rsn_profiles", user_id=str(user_id)) is not None
+    )
+
+
+def follow_member(db, user_id: UUID, payload: models.FollowCreate, *, now=None) -> dict:
+    ctx = get_member_context(db, user_id)
+    _require_voice(ctx)
+    target = str(payload.user_id)
+    if target == ctx.user_id:
+        raise ConflictError("a member cannot follow themselves")
+    if not _member_exists(db, target) or _blocked_between(db, ctx.user_id, target):
+        raise NotFoundError()
+    target_ctx = get_member_context(db, target)
+    if target_ctx.banned:
+        raise NotFoundError()
+    existing = _follow_row(db, ctx.user_id, target)
+    if existing is not None:
+        # Idempotent, like block: a second follow returns the row
+        # that already carries the edge (UNIQUE on the pair).
+        return {
+            "follower_id": ctx.user_id,
+            "followee_id": target,
+            "created_at": _iso(existing.get("created_at")),
+            "following": True,
+        }
+    now = _resolve_now(now)
+    row = _insert(
+        db,
+        "rsn_follows",
+        {
+            "id": str(uuid4()),
+            "follower_id": ctx.user_id,
+            "followee_id": target,
+            "created_at": now,
+        },
+    )
+    _notify_member(
+        db,
+        target,
+        ctx.user_id,
+        "follow",
+        "A member started following you.",
+        now=now,
+    )
+    return {
+        "follower_id": ctx.user_id,
+        "followee_id": target,
+        "created_at": _iso(row.get("created_at")),
+        "following": True,
+    }
+
+
+def unfollow_member(db, user_id: UUID, followee_id: UUID) -> dict:
+    ctx = get_member_context(db, user_id)
+    _require_voice(ctx)
+    row = _follow_row(db, ctx.user_id, str(followee_id))
+    if row is not None:
+        _delete_by_id(db, "rsn_follows", row["id"])
+    # Idempotent, like unblock: unfollowing a member who is not
+    # followed is a no-op success.
+    return {"followee_id": str(followee_id), "following": False}
+
+
+def _follow_list_out(db, ctx: MemberContext, user_ids: list[str]) -> list[dict]:
+    out = []
+    for uid in user_ids:
+        if _blocked_between(db, ctx.user_id, uid):
+            continue
+        other = get_member_context(db, uid)
+        if other.banned:
+            continue
+        profile = _fetch_one(db, "rsn_profiles", user_id=uid)
+        out.append(
+            {
+                "user_id": uid,
+                "display_name": profile.get("display_name") if profile else None,
+                "avatar_ref": profile.get("avatar_ref") if profile else None,
+            }
+        )
+    return out
+
+
+def list_followers(db, user_id: UUID, *, now=None) -> list[dict]:
+    ctx = get_member_context(db, user_id)
+    _require_not_banned(ctx)
+    if ctx.is_skeleton:
+        raise ForbiddenError("the follow graph is a member surface")
+    rows = _fetch(db, "rsn_follows", followee_id=ctx.user_id)
+    rows.sort(key=lambda r: _parse_ts(r.get("created_at")) or _resolve_now(now))
+    return _follow_list_out(db, ctx, [r["follower_id"] for r in rows])
+
+
+def list_following(db, user_id: UUID, *, now=None) -> list[dict]:
+    ctx = get_member_context(db, user_id)
+    _require_not_banned(ctx)
+    if ctx.is_skeleton:
+        raise ForbiddenError("the follow graph is a member surface")
+    rows = _fetch(db, "rsn_follows", follower_id=ctx.user_id)
+    rows.sort(key=lambda r: _parse_ts(r.get("created_at")) or _resolve_now(now))
+    return _follow_list_out(db, ctx, [r["followee_id"] for r in rows])
+
+
+# ---------------------------------------------------------------------------
+# Public profile read (TW-1823).
+#
+# The feed payload carries author_id only; this read is what lets
+# a card show the author's name. It serves the public field list
+# and nothing else: display name, bio, avatar, home metro, plus
+# the follow counts and the viewer's follow state. The member's
+# settings, locale, and standing never leave through here (they
+# are ProfileOut's, the member's own read). Refusals follow the
+# restricted shell: a blocked pair, a banned target, or a member
+# with no profile answers exactly like a member who is not there.
+# ---------------------------------------------------------------------------
+
+
+def get_public_profile(
+    db, viewer_user_id: UUID, target_user_id: UUID
+) -> models.PublicProfileOut:
+    ctx = get_member_context(db, viewer_user_id)
+    _require_not_banned(ctx)
+    if ctx.is_skeleton:
+        raise ForbiddenError("profiles are a member surface: verification required")
+    target = str(target_user_id)
+    if _blocked_between(db, ctx.user_id, target):
+        raise NotFoundError()
+    target_ctx = get_member_context(db, target)
+    if target_ctx.banned:
+        raise NotFoundError()
+    row = _fetch_one(db, "rsn_profiles", user_id=target)
+    if row is None:
+        raise NotFoundError("no profile yet")
+    return models.PublicProfileOut(
+        user_id=UUID(target),
+        display_name=row["display_name"],
+        bio=row.get("bio"),
+        avatar_ref=row.get("avatar_ref"),
+        home_metro=row.get("home_metro"),
+        follower_count=len(_fetch(db, "rsn_follows", followee_id=target)),
+        following_count=len(_fetch(db, "rsn_follows", follower_id=target)),
+        viewer_following=_follow_row(db, ctx.user_id, target) is not None,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Reposts (TW-1824): the TikTok shape, on this codebase's rules.
+#
+# A repost is an rsn_posts row of post_type 'repost' whose
+# repost_of_id names the ROOT original (reposting a repost
+# reposts the root; chains never nest). The repost carries no
+# body of its own: reads resolve to the root, credited to the
+# root's author, with the reposter named as the chain link
+# (see _repost_entry_out and list_feed's fan-out). The audience
+# is the reposter's followers, and fan-out never widens access:
+# every viewer still passes _can_view_post on the root, group
+# scope and group bans bind at repost time and at read time.
+# ---------------------------------------------------------------------------
+
+
+def repost_post(db, user_id: UUID, post_id: UUID, *, now=None) -> dict:
+    ctx = get_member_context(db, user_id)
+    _require_voice(ctx)
+    target = _fetch_one(db, "rsn_posts", id=str(post_id))
+    if target is None:
+        raise NotFoundError()
+    root = _root_post(db, target)
+    if not _can_view_post(db, ctx, root):
+        raise NotFoundError()
+    if root.get("group_id"):
+        _require_not_group_banned(ctx, root["group_id"])
+    existing = [
+        r
+        for r in _fetch(db, "rsn_posts", repost_of_id=root["id"])
+        if r.get("author_id") == ctx.user_id
+    ]
+    if existing:
+        raise ConflictError("already reposted; undo the repost first")
+    now = _resolve_now(now)
+    repost = _insert(
+        db,
+        "rsn_posts",
+        {
+            "id": str(uuid4()),
+            "author_id": ctx.user_id,
+            "group_id": root.get("group_id"),
+            "post_type": "repost",
+            "body": "",
+            "media_refs": [],
+            "visibility": root["visibility"],
+            "audience_scope": root.get("audience_scope") or "group",
+            "repost_of_id": root["id"],
+            "created_at": now,
+        },
+    )
+    _notify_member(
+        db,
+        root["author_id"],
+        ctx.user_id,
+        "repost",
+        _activity_text(db, "reposted your post", root),
+        post_id=root["id"],
+        group_id=root.get("group_id"),
+        now=now,
+    )
+    return _repost_entry_out(db, repost, root, ctx)
+
+
+def undo_repost(db, user_id: UUID, post_id: UUID, *, now=None) -> dict:
+    ctx = get_member_context(db, user_id)
+    _require_voice(ctx)
+    target = _fetch_one(db, "rsn_posts", id=str(post_id))
+    if target is None:
+        raise NotFoundError()
+    root = _root_post(db, target)
+    mine = [
+        r
+        for r in _fetch(db, "rsn_posts", repost_of_id=root["id"])
+        if r.get("author_id") == ctx.user_id
+    ]
+    if not mine:
+        raise NotFoundError()
+    for row in mine:
+        _delete_by_id(db, "rsn_posts", row["id"])
+    return _post_out(db, root, ctx)
+
+
+# ---------------------------------------------------------------------------
+# Media uploads (TW-1823).
+#
+# Post media arrives as media_refs on PostCreate; this is the
+# endpoint that mints them. One image per call, stored through
+# the Supabase storage client the repo already uses (the
+# messaging vault's pattern): bytes validated by extension,
+# declared type, and magic signature before anything is stored,
+# exactly the messaging posture, with the social limit tighter
+# (10 MB, images only). The ref handed back is the object's
+# public URL, the shape the feed contract renders, and the
+# upload is recorded in rsn_media_uploads so a ref always traces
+# to the member who minted it.
+# ---------------------------------------------------------------------------
+
+SOCIAL_MEDIA_BUCKET = "social-media"
+SOCIAL_MEDIA_MAX_BYTES = 10 * 1024 * 1024
+_SOCIAL_IMAGE_TYPES = {
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "gif": "image/gif",
+    "webp": "image/webp",
+}
+
+
+def _check_image_signature(ext: str, file_bytes: bytes) -> bool:
+    header = file_bytes[:16]
+    if ext == "png":
+        return header.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext in ("jpg", "jpeg"):
+        return header.startswith(b"\xff\xd8\xff")
+    if ext == "gif":
+        return header.startswith(b"GIF87a") or header.startswith(b"GIF89a")
+    if ext == "webp":
+        return header.startswith(b"RIFF") and file_bytes[8:12] == b"WEBP"
+    return False
+
+
+def upload_social_media(
+    db,
+    user_id: UUID,
+    *,
+    filename: str,
+    file_bytes: bytes,
+    content_type: str,
+    public_base_url: str,
+    now=None,
+) -> dict:
+    ctx = get_member_context(db, user_id)
+    _require_voice(ctx)
+    if not file_bytes:
+        raise ValidationError("file is empty")
+    if len(file_bytes) > SOCIAL_MEDIA_MAX_BYTES:
+        raise ValidationError("image exceeds the 10 MB limit")
+    safe_name = (filename or "image").replace("\\", "/").rsplit("/", 1)[-1]
+    ext = safe_name.rsplit(".", 1)[-1].lower() if "." in safe_name else ""
+    expected_type = _SOCIAL_IMAGE_TYPES.get(ext)
+    if expected_type is None:
+        raise ValidationError("unsupported image type")
+    declared = (content_type or "").split(";")[0].strip().lower()
+    if declared != expected_type:
+        raise ValidationError("file extension does not match its content type")
+    if not _check_image_signature(ext, file_bytes):
+        raise ValidationError("image signature is invalid")
+    storage_path = f"{ctx.user_id}/{uuid4().hex}.{ext}"
+    try:
+        db.storage.from_(SOCIAL_MEDIA_BUCKET).upload(
+            path=storage_path,
+            file=file_bytes,
+            file_options={"content-type": expected_type, "upsert": "false"},
+        )
+    except Exception:
+        raise ValidationError("file storage failed") from None
+    row = _insert(
+        db,
+        "rsn_media_uploads",
+        {
+            "id": str(uuid4()),
+            "user_id": ctx.user_id,
+            "storage_path": storage_path,
+            "content_type": expected_type,
+            "file_size": len(file_bytes),
+            "created_at": _resolve_now(now),
+        },
+    )
+    media_ref = (
+        f"{public_base_url.rstrip('/')}/storage/v1/object/public/"
+        f"{SOCIAL_MEDIA_BUCKET}/{storage_path}"
+    )
+    return {
+        "id": row["id"],
+        "media_ref": media_ref,
+        "url": media_ref,
+        "content_type": expected_type,
+        "file_size": len(file_bytes),
+    }
 
 
 # ---------------------------------------------------------------------------
