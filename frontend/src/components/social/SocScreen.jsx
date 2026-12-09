@@ -12,10 +12,13 @@ import './social.css'
  *
  * Prepared by Twistor Holdings LLC
  */
-export default function SocScreen({ step, title, children, scheme = 'day' }) {
+export default function SocScreen({ step, title, children, scheme = 'day', wide = false }) {
   return (
-    <main className="soc-screen" data-social-scheme={scheme}>
-      <div className="soc-screen__inner">
+    <main
+      className={wide ? 'soc-screen soc-screen--wide' : 'soc-screen'}
+      data-social-scheme={scheme}
+    >
+      <div className={wide ? 'soc-screen__inner soc-screen__inner--wide' : 'soc-screen__inner'}>
         {step ? <p className="soc-step">{step}</p> : null}
         {title ? <h1 className="soc-title">{title}</h1> : null}
         {children}

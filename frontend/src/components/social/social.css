@@ -1019,3 +1019,554 @@
   margin-left: 8px;
   min-height: var(--soc-touch-min);
 }
+
+/* ------------------------------------------------------------------ */
+/* TW-1826 desktop shell                                               */
+/*                                                                     */
+/* The three-column home: sticky top bar, rails at desktop widths,     */
+/* one stacked column below. Every value rides the --soc-* tokens;     */
+/* the geometry (bar height, column widths, gaps) is Social's own,     */
+/* set for a night-out product read at arm's length, not copied        */
+/* from any other product's grid.                                      */
+/* ------------------------------------------------------------------ */
+
+.soc-screen--wide {
+  padding-top: 0;
+}
+
+.soc-screen__inner--wide {
+  max-width: 1320px;
+}
+
+.soc-shell {
+  position: relative;
+}
+
+/* Top bar */
+.soc-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-height: 64px;
+  padding: 8px 4px;
+  background: var(--soc-canvas);
+  border-bottom: 1px solid var(--soc-line);
+}
+
+.soc-topbar__brand {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.soc-topbar__wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--soc-accent);
+  text-decoration: none;
+  flex: none;
+}
+
+.soc-topbar__mark {
+  width: 30px;
+  height: 30px;
+}
+
+.soc-topbar__name {
+  font-family: var(--soc-font-display);
+  font-size: 1.375rem;
+  font-weight: 600;
+  color: var(--soc-ink);
+  white-space: nowrap;
+}
+
+.soc-topbar__name-accent {
+  color: var(--soc-accent);
+}
+
+.soc-topbar__search {
+  position: relative;
+  flex: 0 1 300px;
+}
+
+.soc-topbar__search-icon {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--soc-ink-dim);
+  display: inline-flex;
+}
+
+.soc-topbar__search-icon .soc-topbar__icon {
+  width: 18px;
+  height: 18px;
+}
+
+.soc-topbar__search-input {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 12px 8px 36px;
+  border: 1px solid var(--soc-line);
+  border-radius: var(--soc-radius-pill);
+  background: var(--soc-surface);
+  color: var(--soc-ink);
+  font: inherit;
+  font-size: var(--soc-text-body);
+  box-sizing: border-box;
+}
+
+.soc-topbar__search-note {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  width: 280px;
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--soc-surface);
+  border: 1px solid var(--soc-line);
+  border-radius: var(--soc-radius-card);
+  font-size: var(--soc-text-caption);
+  color: var(--soc-ink);
+  z-index: 45;
+}
+
+.soc-topbar__nav {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  flex: none;
+}
+
+.soc-topbar__nav-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 76px;
+  min-height: 52px;
+  padding: 6px 10px;
+  border-radius: var(--soc-radius-card);
+  color: var(--soc-ink-dim);
+  text-decoration: none;
+  font-size: var(--soc-text-caption);
+  font-weight: 600;
+}
+
+.soc-topbar__nav-item:hover {
+  background: var(--soc-chip-bg);
+  color: var(--soc-ink);
+}
+
+.soc-topbar__nav-item[aria-current='page'] {
+  color: var(--soc-accent);
+}
+
+.soc-topbar__icon {
+  width: 24px;
+  height: 24px;
+}
+
+.soc-topbar__nav-dot {
+  position: absolute;
+  bottom: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--soc-accent);
+}
+
+.soc-topbar__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+}
+
+.soc-topbar__bell {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--soc-line);
+  border-radius: 50%;
+  background: var(--soc-surface);
+  color: var(--soc-ink);
+  cursor: pointer;
+}
+
+.soc-topbar__badge {
+  position: absolute;
+  top: -4px;
+  right: -6px;
+  margin-left: 0;
+}
+
+.soc-topbar__account {
+  position: relative;
+}
+
+.soc-topbar__avatar {
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: 50%;
+  background: var(--soc-action);
+  color: var(--soc-action-text);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.soc-topbar__menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 220px;
+  padding: 8px;
+  background: var(--soc-surface);
+  border: 1px solid var(--soc-line);
+  border-radius: var(--soc-radius-card);
+  z-index: 45;
+}
+
+.soc-topbar__menu a {
+  display: block;
+  padding: 9px 10px;
+  border-radius: 10px;
+  color: var(--soc-ink);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.soc-topbar__menu a:hover {
+  background: var(--soc-chip-bg);
+}
+
+.soc-topbar__menu-head {
+  margin: 4px 10px 8px;
+}
+
+.soc-topbar__menu-name {
+  display: block;
+  font-weight: 700;
+}
+
+.soc-topbar__menu-meta {
+  display: block;
+  color: var(--soc-ink-dim);
+  font-size: var(--soc-text-caption);
+}
+
+/* Notifications drop: under the bar on desktop, in flow on mobile */
+.soc-shell__overlay .soc-notifs {
+  margin: 12px 0 16px;
+}
+
+/* Grid */
+.soc-shell__grid {
+  display: flex;
+  flex-direction: column;
+}
+
+.soc-shell__center {
+  order: 1;
+  min-width: 0;
+}
+
+.soc-shell__rail--left {
+  order: 2;
+}
+
+.soc-shell__rail--right {
+  order: 3;
+}
+
+/* Member card */
+.soc-member-card {
+  padding: 18px;
+  margin-top: 24px;
+  background: var(--soc-surface);
+  border: 1px solid var(--soc-line);
+  border-radius: var(--soc-radius-card);
+}
+
+.soc-member-card__avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--soc-action);
+  color: var(--soc-action-text);
+  font-family: var(--soc-font-display);
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+.soc-member-card__name {
+  margin: 10px 0 2px;
+  font-family: var(--soc-font-display);
+  font-size: var(--soc-text-lede);
+  font-weight: 600;
+}
+
+.soc-member-card__meta {
+  margin: 0;
+  color: var(--soc-ink-dim);
+  font-size: var(--soc-text-caption);
+}
+
+.soc-member-card__bio {
+  margin: 8px 0 0;
+}
+
+/* Rail nav (shortcuts) */
+.soc-rail-nav__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.soc-rail-nav__list a {
+  display: block;
+  padding: 9px 10px;
+  border-radius: 10px;
+  color: var(--soc-ink);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.soc-rail-nav__list a:hover {
+  background: var(--soc-chip-bg);
+}
+
+/* Your nights (left rail, compact) */
+.soc-rail-nights {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.soc-rail-nights__item {
+  padding: 8px 10px;
+  border-radius: 10px;
+}
+
+.soc-rail-nights__item:hover {
+  background: var(--soc-chip-bg);
+}
+
+.soc-rail-nights__link {
+  display: block;
+  color: var(--soc-ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.soc-rail-nights__meta {
+  display: block;
+  color: var(--soc-ink-dim);
+  font-size: var(--soc-text-caption);
+}
+
+/* Tonight row */
+.soc-tonight {
+  margin: 8px 0 4px;
+}
+
+.soc-tonight__track {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  padding: 4px 2px 12px;
+}
+
+.soc-tonight__card {
+  flex: 0 0 240px;
+  scroll-snap-align: start;
+  display: block;
+  padding: 16px;
+  background: var(--soc-surface);
+  border: 1px solid var(--soc-line);
+  border-radius: var(--soc-radius-card);
+  color: var(--soc-ink);
+  text-decoration: none;
+  box-sizing: border-box;
+}
+
+.soc-tonight__when {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  color: var(--soc-accent);
+  font-size: var(--soc-text-caption);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.soc-tonight__name {
+  margin: 0 0 6px;
+  font-family: var(--soc-font-display);
+  font-size: var(--soc-text-lede);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.soc-tonight__venue {
+  margin: 0 0 8px;
+  color: var(--soc-ink-dim);
+  font-size: var(--soc-text-caption);
+}
+
+.soc-tonight__attribution {
+  margin: 0;
+  color: var(--soc-ink-dim);
+  font-size: var(--soc-text-caption);
+  font-style: italic;
+}
+
+/* Safety card */
+.soc-safety {
+  margin-top: 28px;
+  padding: 18px;
+  background: var(--soc-surface);
+  border: 1px solid var(--soc-line);
+  border-left: 4px solid var(--soc-accent);
+  border-radius: var(--soc-radius-card);
+}
+
+.soc-safety__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.soc-safety__glyph {
+  width: 26px;
+  height: 26px;
+  color: var(--soc-accent);
+  flex: none;
+}
+
+.soc-safety__title {
+  margin: 0;
+}
+
+.soc-safety__how {
+  margin-top: 4px;
+}
+
+/* Desktop: three columns, rails sticky */
+@media (min-width: 1100px) {
+  .soc-screen--wide .soc-title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .soc-shell__grid {
+    display: grid;
+    grid-template-columns: 264px minmax(0, 620px) 308px;
+    gap: 32px;
+    justify-content: center;
+    align-items: start;
+  }
+
+  .soc-shell__center {
+    order: initial;
+  }
+
+  .soc-shell__rail {
+    position: sticky;
+    top: 84px;
+    max-height: calc(100vh - 100px);
+    overflow-y: auto;
+    padding-bottom: 16px;
+  }
+
+  .soc-shell__rail--left {
+    order: initial;
+  }
+
+  .soc-shell__rail--right {
+    order: initial;
+  }
+
+  .soc-shell__overlay {
+    position: absolute;
+    top: 72px;
+    right: 0;
+    width: 400px;
+    z-index: 44;
+  }
+
+  .soc-shell__overlay .soc-notifs {
+    margin: 0;
+    box-shadow: 0 18px 44px rgba(26, 23, 18, 0.22);
+  }
+}
+
+/* Compact bar: labels and search yield before the columns do */
+@media (max-width: 1099px) {
+  .soc-topbar__nav-label {
+    display: none;
+  }
+
+  .soc-topbar__nav-item {
+    min-width: 52px;
+  }
+}
+
+@media (max-width: 719px) {
+  .soc-topbar {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .soc-topbar__nav {
+    order: 3;
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .soc-topbar__nav-item {
+    min-width: 0;
+    flex: 1 1 0;
+    padding: 6px 2px;
+  }
+
+  .soc-topbar__actions {
+    flex: none;
+  }
+
+  .soc-topbar__search {
+    display: none;
+  }
+
+  .soc-topbar__name {
+    font-size: 1.125rem;
+  }
+
+  .soc-member-card {
+    display: none;
+  }
+}
