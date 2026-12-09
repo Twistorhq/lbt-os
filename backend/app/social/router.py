@@ -23,6 +23,9 @@ and the media upload that mints post media_refs (POST /media).
 TW-1824 adds the follow graph (POST / DELETE / GET under
 /follows) and the repost routes (POST / DELETE under
 /posts/{id}/repost) whose fan-out the feed read performs.
+The TW-1824 reconciliation adds the local member directory
+(GET /profiles/local, registered before /profiles/{user_id})
+and the media upload's "ref" response alias.
 
 Auth: Twistor Identity JWT (RS256), verified through the identity
 service exactly as Telemetry does. The member's user_id is the token
@@ -118,6 +121,21 @@ def upsert_my_profile(
     db: Client = Depends(get_db),
 ):
     return _call(service.upsert_my_profile, db, UUID(claims["sub"]), payload)
+
+
+@router.get("/profiles/local")
+@limiter.limit("300/minute")
+def list_local_profiles(
+    request: Request,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    # TW-1824 reconciliation: the metro directory the feed's
+    # members rail reads. Registered BEFORE /profiles/{user_id}
+    # on purpose: the literal "local" segment must never fall
+    # into the UUID path parameter, where it failed validation
+    # with a 422 the client could not type as not-live.
+    return _call(service.list_local_profiles, db, UUID(claims["sub"]))
 
 
 @router.get("/profiles/{user_id}")
