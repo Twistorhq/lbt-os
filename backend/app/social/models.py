@@ -554,22 +554,24 @@ class DisclosureDecision(_Strict):
     scope_note: str | None = Field(default=None, max_length=2000)
 
 
-POST_TYPES = ("update", "celebration", "event_recap")
+POST_TYPES = ("update", "celebration", "event_recap", "profile_picture")
 REACTION_KINDS = ("like", "congrats", "celebrate")
 
 
 class PostCreate(_Strict):
     """A feed post (TW-941). The post carries no age rating of its
     own: visibility inherits its container's rating (spec Section
-    4). Members create `update` posts; `celebration` and
-    `event_recap` are accepted by the model so the service layer
-    can refuse them as system-generated, never silently downgrade
-    them to an update."""
+    4). Members create `update` posts; `celebration`, `event_recap`,
+    and `profile_picture` (TW-1829) are accepted by the model so
+    the service layer can refuse them as system-generated, never
+    silently downgrade them to an update."""
 
     group_id: UUID | None = None
     body: str = Field(min_length=1, max_length=4000)
     media_refs: list[str] = Field(default_factory=list)
-    post_type: Literal["update", "celebration", "event_recap"] = "update"
+    post_type: Literal["update", "celebration", "event_recap", "profile_picture"] = (
+        "update"
+    )
     visibility: Literal["group", "metro", "connections"] = "group"
     audience_scope: AudienceScope = "group"
 
