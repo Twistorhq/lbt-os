@@ -22,6 +22,23 @@ Evidence), **[read]** confirmed by reading the code only.
 | Decorative, dead, or faked remaining | 0 |
 | Surfaces that do not exist yet (named gaps, no control shipped) | 11 |
 
+## Release gate: safety card copy (Rosa B2, founder ruling Dec 9, 2026)
+
+**FLAGGED. Do not deploy to production with this copy yet.**
+
+The safety card (`frontend/src/components/social/SocSafetyCard.jsx`,
+copy in `frontend/src/components/social/strings.js`: `safetyCardBody`,
+`safetyCardHowBody`, and the trusted-contact lines, English and
+Spanish) says in the present tense that Social alerts your trusted
+contact. Welfare-alert delivery is not provisioned in production
+(TW-1750), so today an alert reaches no one.
+
+Founder ruling: this copy ships only together with the TW-1750
+provisioning. **No production deploy may carry this copy until TW-1750
+provisioning is proven end to end with a real alert delivered.** The
+card and its copy are left as they are on this branch, by ruling; the
+flag lifts only when that proof is recorded.
+
 ## Fixes this audit found and made
 
 | # | Finding | Fix |
@@ -31,7 +48,7 @@ Evidence), **[read]** confirmed by reading the code only.
 | 3 | No way to report a post from the feed. | Card **More > Report** files `POST /reports`. |
 | 4 | No way to block from the feed. | Card **More > Block** with a confirm, `POST /blocks`. |
 | 5 | Safety card described contact management it could not do. | Trusted contacts listed and added in the card (`GET`/`POST /me/trusted-contacts`). |
-| 6 | Safety card copy overclaimed: said contacts hear "when you check in" and that alerts go to "your contacts". The backend alerts the **first** contact added, and only on a help request or two unanswered welfare checks. | Copy rewritten to match the code; adds "Social never calls emergency services for you; if you are in danger, call 911." |
+| 6 | (Copy gated: see Release gate above.) Safety card copy overclaimed: said contacts hear "when you check in" and that alerts go to "your contacts". The backend alerts the **first** contact added, and only on a help request or two unanswered welfare checks. | Copy rewritten to match the code; adds "Social never calls emergency services for you; if you are in danger, call 911." |
 | 7 | A failed group join failed silently. | Says "Joining did not go through." |
 | 8 | A failed mark-all-read failed silently and kept the badge. | Says so. |
 | 9 | No per-notification read. | Each unread row has **Mark read** (`POST /notifications/{id}/read`). |
@@ -126,7 +143,7 @@ Evidence), **[read]** confirmed by reading the code only.
 | Contact name / phone or email / relationship | payload | `POST /me/trusted-contacts` | Save disabled until name and channel | WIRED [run] |
 | Save contact | `addTrustedContact` | `POST /me/trusted-contacts` then `GET` | saved / failed; channel never shown back | WIRED [run] |
 | Cancel | closes form | | | WIRED [run] |
-| How it works | disclosure | | shows accurate copy | WIRED [run] |
+| How it works | disclosure | | shows the safety copy (gated, see Release gate) | WIRED [run]; copy FLAGGED until TW-1750 is proven |
 
 ## Notifications panel (`SocNotificationsPanel.jsx`)
 
