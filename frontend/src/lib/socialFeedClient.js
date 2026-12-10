@@ -67,6 +67,7 @@ export const REPORTS_PATH = '/social/reports'
 export const BLOCKS_PATH = '/social/blocks'
 export const TRUSTED_CONTACTS_PATH = '/social/me/trusted-contacts'
 export const SEARCH_MIN_CHARS = 2
+export const AVATAR_PATH = '/social/profiles/me/avatar'
 export const DEMO_MEMBERS_PATH = '/social/demo/members'
 export const DEMO_BASE_URL = '/api/v1'
 export const DEMO_MEMBER_HEADER = 'X-Demo-Member'
@@ -179,8 +180,9 @@ export async function fetchMyProfile(client = api) {
   const me = {
     userId: typeof data.user_id === 'string' ? data.user_id : '',
     displayName: typeof data.display_name === 'string' ? data.display_name : '',
-    homeMetro: typeof data.home_metro === 'string' ? data.home_metro : '',
-    bio: typeof data.bio === 'string' ? data.bio : '',
+    bio: typeof data.bio === 'string' ? data.bio : null,
+    avatarRef: typeof data.avatar_ref === 'string' ? data.avatar_ref : null,
+    homeMetro: typeof data.home_metro === 'string' ? data.home_metro : null,
   }
   // TW-1828: the member card's follow counts come from the member's
   // own public profile read (ProfileOut carries no counts). A failed
@@ -198,6 +200,71 @@ export async function fetchMyProfile(client = api) {
     }
   }
   return me
+}
+
+/**
+ * Profile picture save and clear (TW-1829, Dre's contract,
+ * docs/evidence/TW-1829-profile-pictures.tdd.md §3 on his branch;
+ * it superseded the PUT/JSON shape the frontend first proposed).
+ *
+ * Save: POST /social/profiles/me/avatar, multipart form, field
+ * `file` — one call uploads through the media pipeline, sets the
+ * avatar, and creates the announcement post when the picture
+ * actually changed (content-hash dedupe server-side: identical
+ * bytes store nothing and post nothing). Clear: DELETE the same
+ * path; it never posts. Both answer 200 with the envelope
+ * { profile: ProfileOut, avatar_changed, announcement_post },
+ * announcement_post non-null exactly when the picture changed on
+ * a save. The result here is the typed shape the surfaces render:
+ * { status: 'ready', profile, avatarChanged, announcementPost },
+ * or { status: 'not-live', ... } on a 404. The route's own 404
+ * means "no profile yet", but the editor only mounts for a
+ * member whose /profiles/me read already answered, so a 404 in
+ * the editor's reach is the route not being on the backend yet;
+ * the not-live typing stays honest in every reachable state.
+ * Other failures (400 bad bytes, 403 refused, 500 storage) throw.
+ */
+function avatarEnvelope(data) {
+  if (!data || typeof data !== 'object') throw offContract('avatar save')
+  const profile = normalizeProfile(data.profile)
+  if (!profile) throw offContract('avatar save')
+  return {
+    status: 'ready',
+    profile,
+    avatarChanged: data.avatar_changed === true,
+    announcementPost: data.announcement_post
+      ? normalizePost(data.announcement_post)
+      : null,
+  }
+}
+
+const AVATAR_NOT_LIVE = {
+  status: 'not-live',
+  profile: null,
+  avatarChanged: false,
+  announcementPost: null,
+}
+
+export async function updateMyAvatar(client = api, file) {
+  const form = new FormData()
+  form.append('file', file)
+  try {
+    const response = await client.post(AVATAR_PATH, form)
+    return avatarEnvelope(response.data)
+  } catch (err) {
+    if (isNotFound(err)) return { ...AVATAR_NOT_LIVE }
+    throw err
+  }
+}
+
+export async function removeMyAvatar(client = api) {
+  try {
+    const response = await client.delete(AVATAR_PATH)
+    return avatarEnvelope(response.data)
+  } catch (err) {
+    if (isNotFound(err)) return { ...AVATAR_NOT_LIVE }
+    throw err
+  }
 }
 
 /**
@@ -458,6 +525,8 @@ export const liveFeedClient = {
   joinGroup: (groupId) => joinGroup(api, groupId),
   fetchListings: () => fetchListings(api),
   fetchMyProfile: () => fetchMyProfile(api),
+  updateMyAvatar: (file) => updateMyAvatar(api, file),
+  removeMyAvatar: () => removeMyAvatar(api),
   fetchNotifications: () => fetchNotifications(api),
   fetchProfile: (userId) => fetchProfile(api, userId),
   fetchLocalMembers: () => fetchLocalMembers(api),
@@ -547,6 +616,8 @@ export function createDemoFeedClient(memberId = null, httpClient = null) {
     joinGroup: (groupId) => joinGroup(client, groupId),
     fetchListings: () => fetchListings(client),
     fetchMyProfile: () => fetchMyProfile(client),
+    updateMyAvatar: (file) => updateMyAvatar(client, file),
+    removeMyAvatar: () => removeMyAvatar(client),
     fetchNotifications: () => fetchNotifications(client),
     fetchProfile: (userId) => fetchProfile(client, userId),
     fetchLocalMembers: () => fetchLocalMembers(client),
@@ -651,6 +722,20 @@ export function createFixtureFeedClient(
   const nextId = (prefix) => `${prefix}-fixture-new-${(backend.seq += 1)}`
   const now = () => new Date().toISOString()
   const myFollows = () => backend.follows[memberId] || new Set()
+
+  // The fixture's stand-in for the media pipeline's ref: derived
+  // from the file name, which is what makes identical "bytes"
+  // (the same file picked twice) dedupe in the avatar flow.
+  function refForFixtureFile(file) {
+    const name = (file && file.name) || ''
+    if (/\.(mp4|webm|mov|m4v)$/i.test(name)) {
+      return `https://example.invalid/uploads/${name}`
+    }
+    if (/\.(png|jpe?g|gif|webp|avif)$/i.test(name)) {
+      return `https://example.invalid/uploads/${name}`
+    }
+    throw new Error('unsupported media file')
+  }
 
   function isActiveGroupMember(groupId) {
     if (memberId !== FIXTURE_FEED.me.user_id) return false
@@ -802,6 +887,63 @@ export function createFixtureFeedClient(
       return {
         userId: memberId,
         displayName: me ? me.display_name : '',
+        bio: me ? me.bio : null,
+        avatarRef: me ? me.avatar_ref : null,
+        homeMetro: me ? me.home_metro : null,
+      }
+    },
+    async updateMyAvatar(file) {
+      // The fixture backend stands in for Dre's route with the
+      // documented behavior (TW-1829 §3): the ref is derived the
+      // way the fixture's upload derives it (the real pipeline
+      // content-hashes the bytes), identical bytes dedupe to a
+      // no-change answer, and a real change moves avatar_ref and
+      // creates the announcement post at the top of the feed.
+      const me = backend.members[memberId]
+      if (!me) return { ...AVATAR_NOT_LIVE }
+      const ref = refForFixtureFile(file)
+      if (ref === me.avatar_ref) {
+        return {
+          status: 'ready',
+          profile: normalizeProfile(profileOut(me)),
+          avatarChanged: false,
+          announcementPost: null,
+        }
+      }
+      me.avatar_ref = ref
+      const announcement = {
+        id: nextId('post'),
+        author_id: memberId,
+        group_id: null,
+        post_type: 'profile_picture',
+        body: 'New profile picture',
+        media_refs: [ref],
+        visibility: 'metro',
+        audience_scope: 'group',
+        created_at: now(),
+        reaction_counts: { like: 0, congrats: 0, celebrate: 0 },
+        viewer_reactions: [],
+        comment_count: 0,
+      }
+      backend.posts = [announcement, ...backend.posts]
+      return {
+        status: 'ready',
+        profile: normalizeProfile(profileOut(me)),
+        avatarChanged: true,
+        announcementPost: normalizePost(postOut(announcement)),
+      }
+    },
+    async removeMyAvatar() {
+      // DELETE clears the picture and never posts (TW-1829 §3).
+      const me = backend.members[memberId]
+      if (!me) return { ...AVATAR_NOT_LIVE }
+      const had = Boolean(me.avatar_ref)
+      me.avatar_ref = null
+      return {
+        status: 'ready',
+        profile: normalizeProfile(profileOut(me)),
+        avatarChanged: had,
+        announcementPost: null,
       }
     },
     async fetchNotifications() {
@@ -958,14 +1100,7 @@ export function createFixtureFeedClient(
       return backend.trustedContacts.map((c) => ({ ...c }))
     },
     async uploadMedia(file) {
-      const name = (file && file.name) || ''
-      if (/\.(mp4|webm|mov|m4v)$/i.test(name)) {
-        return `https://example.invalid/uploads/${name}`
-      }
-      if (/\.(png|jpe?g|gif|webp|avif)$/i.test(name)) {
-        return `https://example.invalid/uploads/${name}`
-      }
-      throw new Error('unsupported media file')
+      return refForFixtureFile(file)
     },
   }
 }

@@ -1,8 +1,11 @@
 import { useState } from 'react'
+import SocAvatar, { initialsOf } from './SocAvatar'
 import { fill, getStrings } from './strings'
 import SocSearch from './SocSearch'
 import { useSocialTheme } from '../../lib/socialTheme'
 import './social.css'
+
+export { initialsOf }
 
 /**
  * SocShell (TW-1826): the Twistor Social desktop shell.
@@ -106,16 +109,6 @@ const ICONS = {
   moon: <path d="M20 14.6A8.2 8.2 0 1 1 9.4 3.8a6.6 6.6 0 0 0 10.6 10.8Z" />,
 }
 
-export function initialsOf(name) {
-  if (!name) return 'S'
-  return name
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((w) => w[0])
-    .join('')
-    .toUpperCase()
-}
-
 export default function SocShell({
   locale = 'en',
   me = null,
@@ -123,6 +116,7 @@ export default function SocShell({
   notifOpen = false,
   onToggleNotifs,
   overlay = null,
+  accountMenuExtra = null,
   leftRail = null,
   rightRail = null,
   client = null,
@@ -210,7 +204,11 @@ export default function SocShell({
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen((v) => !v)}
             >
-              {initialsOf(me ? me.displayName : null)}
+              <SocAvatar
+                name={me ? me.displayName : ''}
+                avatarRef={me ? me.avatarRef : null}
+                className="soc-topbar__avatar-face"
+              />
             </button>
             {menuOpen ? (
               <div className="soc-topbar__menu">
@@ -241,6 +239,7 @@ export default function SocShell({
                 >
                   {dark ? s.themeLight : s.themeDark}
                 </button>
+                {accountMenuExtra}
               </div>
             ) : null}
           </div>
