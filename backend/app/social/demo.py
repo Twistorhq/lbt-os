@@ -373,6 +373,13 @@ def seed_demo_db(now: datetime | None = None) -> tuple[DemoDb, list[dict]]:
     service.repost_post(
         db, UUID(priya), UUID(quick["id"]), now=now - timedelta(minutes=25)
     )
+    # TW-1828 finish: a seeded VIDEO repost. Maya reposts Deshawn's
+    # clip, so Tomas (who follows Maya) gets both the original and the
+    # fan-out entry in his local video feed: two entries, one post id.
+    # That is the case per-entry playback identity has to get right.
+    service.repost_post(
+        db, UUID(maya), UUID(video["id"]), now=now - timedelta(minutes=15)
+    )
 
     # A member-hosted night in the group (TW-1828 follow-up), so the
     # night page has a real event to show: Maya hosts, Deshawn and
