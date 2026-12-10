@@ -28,7 +28,10 @@ pattern: an ineligible item converts to nothing, it is not an error):
   Ticketmaster, dark until the founder's Consumer Key lands)
   registers INACTIVE: the plumbing exists, the pipeline skips it,
   and the load re-run that follows its staging activation carries
-  its rows with no code change.
+  its rows with no code change. The mirror runs in reverse too: a
+  source that leaves the accepted set (terms revoked) or is
+  disabled after loading is deactivated here, and gold carried
+  only by inactive sources is withdrawn in the same run.
 
 Never-store discipline (spec 10.6) is by construction: the convert
 step reads only fact columns (title, times, venue name, city,
@@ -59,7 +62,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
@@ -152,7 +155,10 @@ def _parse_dt(value: str | None) -> datetime | None:
         text = text[:-1] + "+00:00"
     dt = datetime.fromisoformat(text)
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        # A naive staging timestamp is a broken row, not a UTC row:
+        # assuming a zone would silently shift the event by hours.
+        # Fail (None) and let the caller treat the row as unloadable.
+        return None
     return dt
 
 
@@ -171,7 +177,16 @@ def convert_item(
     ends_at = _parse_dt(row.get("end_local"))
     if ends_at is not None and ends_at < starts_at:
         ends_at = None  # a bad source range never blocks the listing
-    status = "cancelled" if row.get("status") == "cancelled" else "active"
+    raw_status = row.get("status")
+    if raw_status == "cancelled":
+        status = "cancelled"
+    elif raw_status == "active":
+        status = "active"
+    else:
+        # Fail closed on a status this layer does not know: an
+        # unrecognized staging status is not loadable, never a
+        # silent 'active'.
+        return []
     facts = {
         "title": title,
         "start_local": row.get("start_local"),
@@ -219,6 +234,13 @@ def sync_sources(store, staging_db: str | Path) -> list[SourceConfig]:
     reaches this layer with no code change). Other registry fields
     are registration-time facts; changing one in the staging
     registry is an ops row update here, not a sync behavior.
+
+    The mirror runs in reverse as well: a bridge source that is no
+    longer in the staging accepted set (terms revoked, or the row
+    removed from the registry) is deactivated here, so a revocation
+    in the staging lane stops this layer loading it on the same
+    re-run that would have carried an activation. Its published
+    listings are withdrawn by run_load's withdrawal step.
     Returns the synced configs, active and inactive.
     """
     synced: list[SourceConfig] = []
@@ -251,7 +273,45 @@ def sync_sources(store, staging_db: str | Path) -> list[SourceConfig]:
             store.save_source(existing)
             config = existing
         synced.append(config)
+    accepted_ids = {s.id for s in synced}
+    for stored in store.all_sources():
+        if (
+            stored.connector == CONNECTOR
+            and stored.id not in accepted_ids
+            and stored.active
+        ):
+            stored.active = False
+            store.save_source(stored)
     return synced
+
+
+def _withdraw_inactive_gold(store) -> int:
+    """Remove gold for listings no active source carries anymore.
+
+    The publish gate judges a listing by its sources' posture and
+    freshness; it has no notion of a source going inactive after
+    the fact. So when a bridge source deactivates (staging disabled
+    it, or its terms were revoked and sync deactivated it here),
+    this step withdraws the gold of every listing whose sources
+    are ALL inactive bridge sources. A listing any active source
+    (bridge or native) still carries stays published, with that
+    source's attribution. Returns the number withdrawn.
+    """
+    inactive = {
+        s.id for s in store.all_sources() if s.connector == CONNECTOR and not s.active
+    }
+    if not inactive:
+        return 0
+    withdrawn = 0
+    for listing in store.all_listings():
+        if not listing.sources:
+            continue
+        if all(src.source_id in inactive for src in listing.sources):
+            if store.gold_get(listing.id) is not None:
+                store.gold_remove(listing.id)
+                store.add_publish_log(listing.id, "removed", "source_inactive")
+                withdrawn += 1
+    return withdrawn
 
 
 def run_load(store, staging_db: str | Path, now: datetime) -> dict:
@@ -260,7 +320,9 @@ def run_load(store, staging_db: str | Path, now: datetime) -> dict:
     Repeatable and safe to re-run (the final pre-launch refresh is
     just another run): unchanged staging rows hash-match in bronze
     and come back 'unchanged', cancellations propagate, and publish
-    rebuilds gold from silver through the gate every time.
+    rebuilds gold from silver through the gate every time. After
+    publish, gold carried only by sources that have gone inactive
+    is withdrawn (see _withdraw_inactive_gold).
     """
     from .pipeline import IngestPipeline  # lazy: pipeline imports us
 
@@ -282,4 +344,5 @@ def run_load(store, staging_db: str | Path, now: datetime) -> dict:
             "dead_lettered": report.dead_lettered,
         }
     publish = pipeline.publish(now)
-    return {"sources": reports, "publish": publish}
+    withdrawn = _withdraw_inactive_gold(store)
+    return {"sources": reports, "publish": publish, "withdrawn": withdrawn}

@@ -87,9 +87,13 @@ def verify_window(store, staging_db: str, start: str, end: str, now: datetime) -
             if row["status"] != "active" or row["quality_flag"]:
                 continue
             starts = datetime.fromisoformat(row["start_local"])
+            if starts.tzinfo is None:
+                starts = starts.replace(tzinfo=DENVER)
             ends = (
                 datetime.fromisoformat(row["end_local"]) if row["end_local"] else starts
             )
+            if ends.tzinfo is None:
+                ends = ends.replace(tzinfo=DENVER)
             if not (lo <= starts < hi) or ends < now:
                 continue
             key = (source["slug"], str(row["source_event_id"]))
@@ -172,6 +176,7 @@ def main() -> int:
         for slug, rep in result["sources"].items():
             print(f"  {slug}: {rep}")
         print(f"  publish: {result['publish']}")
+        print(f"  withdrawn (inactive sources): {result['withdrawn']}")
         print(f"  gold rows total: {report['gold_total']}")
         v = verification
         print(

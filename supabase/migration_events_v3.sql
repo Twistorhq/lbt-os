@@ -13,8 +13,12 @@
 -- connector without weakening the v2 doctrine.
 --
 -- Idempotent: safe to re-run (the constraint is dropped if
--- present and re-added with the widened value list).
+-- present and re-added with the widened value list). Wrapped in a
+-- transaction so a failure between the DROP and the ADD cannot
+-- leave evt_sources with no connector CHECK at all.
 -- =============================================================
+
+BEGIN;
 
 ALTER TABLE evt_sources DROP CONSTRAINT IF EXISTS evt_sources_connector_check;
 
@@ -23,3 +27,5 @@ ALTER TABLE evt_sources ADD CONSTRAINT evt_sources_connector_check
         'ics_generic', 'localist', 'tribe_events', 'eventbrite_api',
         'organizer_oauth', 'staging_bridge'
     ));
+
+COMMIT;

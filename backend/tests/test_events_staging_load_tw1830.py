@@ -158,6 +158,29 @@ _EVENTS = [
         city="Denver",
         status="cancelled",
     ),
+    # Flagged AND cancelled: the flag wins; the row never loads.
+    _event(
+        1,
+        "a-flagcancel",
+        "Cancelled Staff Hold",
+        f"2026-12-28T12:00:00{DEN}",
+        f"2026-12-28T13:00:00{DEN}",
+        venue="Central Library",
+        city="Denver",
+        flag="suspect_internal",
+        status="cancelled",
+    ),
+    # A status this layer does not know: fails closed, never loads.
+    _event(
+        2,
+        "b-weird",
+        "Mystery Status Night",
+        f"2026-12-29T18:00:00{DEN}",
+        f"2026-12-29T19:00:00{DEN}",
+        venue="Branch Library",
+        city="Denver",
+        status="pending_review",
+    ),
     # No venue (online): still loads.
     _event(
         1,
@@ -304,6 +327,48 @@ def test_staging_changes_propagate(tmp_path):
     gold = _gold_by_title(store)
     assert "Storytime, Rescheduled" in gold
     assert "Online Talk" not in gold
+
+
+def test_flagged_cancelled_and_unknown_status_never_load(tmp_path):
+    store = MemoryStore()
+    staging_bridge.run_load(store, make_staging(tmp_path), NOW)
+    keys = {row.source_item_key for lst in store.all_listings() for row in lst.sources}
+    assert "a-flagcancel" not in keys
+    assert "b-weird" not in keys
+
+
+def test_terms_revocation_deactivates_and_withdraws(tmp_path):
+    staging = make_staging(tmp_path)
+    store = MemoryStore()
+    staging_bridge.run_load(store, staging, NOW)
+    assert "New Year Storytime" in _gold_by_title(store)
+    _staging_update(
+        staging,
+        "UPDATE sources SET terms_status = 'rejected' WHERE slug = 'lib-a'",
+    )
+    result = staging_bridge.run_load(store, staging, NOW)
+    lib_a = next(
+        s for s in store.all_sources() if s.config.get("staging_slug") == "lib-a"
+    )
+    assert lib_a.active is False
+    # Listings lib-a alone carried are withdrawn; the merged concert
+    # stays, because lib-b still carries it.
+    assert set(_gold_by_title(store)) == {"Winter Concert"}
+    assert result["withdrawn"] == 2
+
+
+def test_disable_after_load_withdraws_gold(tmp_path):
+    staging = make_staging(tmp_path)
+    store = MemoryStore()
+    staging_bridge.run_load(store, staging, NOW)
+    _staging_update(staging, "UPDATE sources SET enabled = 0 WHERE slug = 'lib-a'")
+    result = staging_bridge.run_load(store, staging, NOW)
+    assert result["sources"]["lib-a"] == {"status": "inactive"}
+    assert set(_gold_by_title(store)) == {"Winter Concert"}
+    assert result["withdrawn"] == 2
+    # And it stays withdrawn on a further run: no resurrection.
+    staging_bridge.run_load(store, staging, NOW)
+    assert set(_gold_by_title(store)) == {"Winter Concert"}
 
 
 def test_dark_source_rows_flow_after_staging_activation(tmp_path):
