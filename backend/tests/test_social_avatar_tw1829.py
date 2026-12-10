@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from test_social_core_loop import NOW, add_member
@@ -192,6 +192,85 @@ class TestChangeAndSame:
         assert out["avatar_changed"] is True
         assert out["announcement_post"] is not None
         assert len(avatar_posts(sdb, member)) == 2
+
+
+# ---------------------------------------------------------------------------
+# Dedupe edges (Rosa's TW-1829 gate nit): sameness can only be
+# proven for a picture the pipeline minted for THIS member with
+# a recorded hash; every other shape counts as a change.
+# ---------------------------------------------------------------------------
+
+
+class TestDedupeEdges:
+    def test_avatar_set_outside_the_pipeline_counts_as_a_change(self, sdb, member):
+        # The profile PUT accepts an avatar_ref directly; no
+        # upload row stands behind it, so no hash can prove the
+        # new bytes are the same picture.
+        service.upsert_my_profile(
+            sdb,
+            member,
+            models.ProfileIn(
+                display_name="Maya Torres",
+                avatar_ref="https://cdn.example.com/old-pic.png",
+            ),
+        )
+        out = set_avatar(sdb, member, now=LATER)
+        assert out["avatar_changed"] is True
+        assert out["announcement_post"] is not None
+        assert len(avatar_posts(sdb, member)) == 1
+
+    def test_unhashed_upload_row_counts_as_a_change(self, sdb, member):
+        # A ref minted before hashes were recorded: the row
+        # exists, its hash is NULL, sameness is unprovable.
+        path = f"{member}/legacy.png"
+        sdb.seed(
+            "rsn_media_uploads",
+            {
+                "id": str(uuid4()),
+                "user_id": str(member),
+                "storage_path": path,
+                "content_type": "image/png",
+                "file_size": len(PNG_BYTES),
+                "content_sha256": None,
+                "created_at": NOW,
+            },
+        )
+        service.upsert_my_profile(
+            sdb,
+            member,
+            models.ProfileIn(
+                display_name="Maya Torres",
+                avatar_ref=f"{BASE}/storage/v1/object/public/social-media/{path}",
+            ),
+        )
+        out = set_avatar(sdb, member, now=LATER)
+        assert out["avatar_changed"] is True
+        assert out["announcement_post"] is not None
+
+    def test_another_members_identical_upload_proves_nothing(self, sdb, member):
+        # Cross-member isolation: the other member's upload of
+        # the identical bytes carries the matching hash, but the
+        # dedupe only reads the setter's own upload rows.
+        other = add_member(sdb)
+        theirs = service.upload_social_media(
+            sdb,
+            other,
+            filename="pic.png",
+            file_bytes=PNG_BYTES,
+            content_type="image/png",
+            public_base_url=BASE,
+            now=NOW,
+        )
+        service.upsert_my_profile(
+            sdb,
+            member,
+            models.ProfileIn(
+                display_name="Maya Torres", avatar_ref=theirs["media_ref"]
+            ),
+        )
+        out = set_avatar(sdb, member, now=LATER)
+        assert out["avatar_changed"] is True
+        assert out["announcement_post"] is not None
 
 
 # ---------------------------------------------------------------------------

@@ -23,7 +23,7 @@ Branch `dre/tw-1829-avatar-post` off main `ba79e07`. Files:
 | `backend/app/social/router.py` | `POST /profiles/me/avatar` (multipart, the `/media` read shape), `DELETE /profiles/me/avatar`; registered with the `/profiles/me` routes before `/profiles/{user_id}` |
 | `backend/app/social/models.py` | `POST_TYPES` and the `PostCreate` literal widened with `profile_picture` (accepted by the model so the service refuses it as system-generated, the celebration/recap pattern) |
 | `supabase/migration_social_v8.sql` | FILE ONLY, never applied: post_type CHECK widens for `'profile_picture'`; `rsn_media_uploads.content_sha256` added. Deploy order becomes v4 → v5 → v6 → v7 → v8 → code |
-| `backend/tests/test_social_avatar_tw1829.py` | 24 tests |
+| `backend/tests/test_social_avatar_tw1829.py` | 27 tests (24 build round + 3 dedupe-edge tests from Rosa's gate nit) |
 | `docs/evidence/TW-1829-profile-pictures.tdd.md` | This file |
 
 Design points the tests pin:
@@ -73,10 +73,20 @@ Design points the tests pin:
 
 ## 4. Proof
 
-- New suite: `tests/test_social_avatar_tw1829.py`, 24 passed.
-- Full social suite (`pytest tests/ -k social`): 705 passed,
-  1 skipped (681 + the 24 new; no regressions — the `/media`
+- New suite: `tests/test_social_avatar_tw1829.py`, 27 passed.
+- Full social suite (`pytest tests/ -k social`): 708 passed,
+  1 skipped (681 + the 27 new; no regressions — the `/media`
   response shape is pinned unchanged by test).
+- Rosa gate (TW-1829): PASS WITH NITS. Her dedupe-edge nit
+  (no-pipeline-row, NULL-hash, and cross-member shapes
+  untested) is closed by the 3 added tests; her remaining
+  nits are named on the ticket (non-atomic set sequence,
+  fenced by the v8 file-only posture; linear upload-row scan,
+  fine at current scale). One coordination finding rides
+  with her verdict: Sofia's ticket-side frontend contract
+  expects a PUT-by-ref shape, this backend ships the POST
+  multipart envelope of section 3 — the two halves must be
+  reconciled before either merges.
 - Router response serialization verified first-hand
   (jsonable_encoder over the set-avatar return: profile +
   announcement post encode cleanly).
