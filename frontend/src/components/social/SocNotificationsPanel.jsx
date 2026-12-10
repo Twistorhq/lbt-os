@@ -24,6 +24,7 @@ export default function SocNotificationsPanel({
   onClose,
   onMarkAllRead,
   onMarkRead,
+  onOpen = null,
   note = null,
 }) {
   const s = getStrings(locale).feed
@@ -70,7 +71,18 @@ export default function SocNotificationsPanel({
                 className="soc-notifs__item"
                 data-read={n.read ? 'true' : 'false'}
               >
-                <p className="soc-notifs__text">{n.text}</p>
+                {onOpen && n.postId ? (
+                  <button
+                    type="button"
+                    className="soc-notifs__open"
+                    data-action="open-notification"
+                    onClick={() => onOpen(n)}
+                  >
+                    {n.text}
+                  </button>
+                ) : (
+                  <p className="soc-notifs__text">{n.text}</p>
+                )}
                 <p className="soc-notifs__meta">{formatRelativeTime(n.createdAt, s)}</p>
                 {!n.read && onMarkRead ? (
                   <button

@@ -8,6 +8,11 @@ import SocPostCard from './SocPostCard'
 import SocNotificationsPanel from './SocNotificationsPanel'
 import SocTonightRow, { formatListingWhen } from './SocTonightRow'
 import SocSafetyCard from './SocSafetyCard'
+import SocEventCard from './SocEventCard'
+import SocNightPage from './SocNightPage'
+import SocListingPage from './SocListingPage'
+import SocAppealsPanel from './SocAppealsPanel'
+import SocProfileEditPanel from './SocProfileEditPanel'
 import { fill, getStrings } from './strings'
 import { feedEntryKey } from '../../lib/socialFeed'
 import { liveFeedClient } from '../../lib/socialFeedClient'
@@ -51,6 +56,28 @@ import './social.css'
  *
  * Prepared by Twistor Holdings LLC
  */
+function viewFromUrl() {
+  try {
+    const q = new URLSearchParams(window.location.search)
+    if (q.get('night')) return { kind: 'night', id: q.get('night') }
+    if (q.get('listing')) return { kind: 'listing', id: q.get('listing') }
+  } catch {
+    // no URL in this environment
+  }
+  return { kind: 'feed', id: null }
+}
+
+function pushUrl(param, value) {
+  try {
+    const url = new URL(window.location.href)
+    for (const k of ['night', 'listing', 'post']) url.searchParams.delete(k)
+    if (param) url.searchParams.set(param, value)
+    window.history.pushState({}, '', url)
+  } catch {
+    // history is a convenience; the view state still changes
+  }
+}
+
 export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }) {
   const s = getStrings(locale).feed
   const [state, setState] = useState({ status: 'loading' })
@@ -71,6 +98,13 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
   const [groupNote, setGroupNote] = useState(null)
   // TW-1828: a shared link (/social?post=<id>) pins that post on top.
   const [shared, setShared] = useState({ status: 'none', post: null })
+  // TW-1828 finish: the nights composite read (member events and
+  // listings, sibling kinds), the in-app detail view the URL names
+  // (?night=<event id> or ?listing=<listing id>), and the account
+  // panels (profile edit, appeals) the account menu opens.
+  const [nightsState, setNightsState] = useState({ status: 'loading', nights: [] })
+  const [view, setView] = useState(() => viewFromUrl())
+  const [panel, setPanel] = useState(null)
 
   const loadFeed = useCallback(
     async (filter) => {
@@ -145,7 +179,30 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
         if (!live) return
         setPosts(feed)
         setMe(profile)
-        if (profile && profile.userId) bindThemeMember(profile.userId)
+        if (profile && profile.userId) {
+          bindThemeMember(profile.userId)
+          // The member card's follow counts come from the member's own
+          // public profile read (ProfileOut carries none). A failed read
+          // leaves the counts off; the card never invents them.
+          if (client.fetchProfile) {
+            client
+              .fetchProfile(profile.userId)
+              .then((res) => {
+                if (live && res && res.status === 'ready' && res.profile) {
+                  setMe((prev) =>
+                    prev && prev.userId === profile.userId
+                      ? {
+                          ...prev,
+                          followerCount: res.profile.followerCount,
+                          followingCount: res.profile.followingCount,
+                        }
+                      : prev,
+                  )
+                }
+              })
+              .catch(() => {})
+          }
+        }
         setGroups(groupList || [])
         setListings(listingList || [])
         setState({ status: 'ready' })
@@ -184,28 +241,101 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
     }
   }, [client])
 
+  const loadShared = useCallback(
+    async (postId) => {
+      if (!postId || !client.fetchPost) return
+      setShared({ status: 'loading', post: null })
+      try {
+        setShared(await client.fetchPost(postId))
+      } catch {
+        setShared({ status: 'error', post: null })
+      }
+    },
+    [client],
+  )
+
   useEffect(() => {
-    let live = true
     let postId = null
     try {
       postId = new URLSearchParams(window.location.search).get('post')
     } catch {
       postId = null
     }
-    if (!postId || !client.fetchPost) return undefined
-    setShared({ status: 'loading', post: null })
-    client
-      .fetchPost(postId)
-      .then((res) => {
-        if (live) setShared(res)
-      })
-      .catch(() => {
-        if (live) setShared({ status: 'error', post: null })
-      })
-    return () => {
-      live = false
+    loadShared(postId)
+  }, [loadShared])
+
+  const loadNights = useCallback(async () => {
+    if (!client.fetchNights) {
+      setNightsState({ status: 'unsupported', nights: [] })
+      return
+    }
+    try {
+      setNightsState({ status: 'ready', nights: await client.fetchNights() })
+    } catch {
+      setNightsState({ status: 'error', nights: [] })
     }
   }, [client])
+
+  useEffect(() => {
+    loadNights()
+  }, [loadNights])
+
+  useEffect(() => {
+    function onPop() {
+      setView(viewFromUrl())
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  function openNight(id) {
+    pushUrl('night', id)
+    setView({ kind: 'night', id })
+  }
+
+  function openListing(id) {
+    pushUrl('listing', id)
+    setView({ kind: 'listing', id })
+  }
+
+  function backToFeed() {
+    pushUrl(null)
+    setView({ kind: 'feed', id: null })
+  }
+
+  function openNotification(n) {
+    // Tapping a notification lands on its object: the post itself.
+    setNotifOpen(false)
+    pushUrl('post', n.postId)
+    setView({ kind: 'feed', id: null })
+    loadShared(n.postId)
+  }
+
+  function handleProfileSaved(saved) {
+    if (!saved) return
+    setMe((prev) => ({ ...(prev || {}), ...saved }))
+  }
+
+  const memberNights =
+    nightsState.status === 'ready'
+      ? nightsState.nights.filter((n) => n.kind === 'member_event')
+      : []
+  const tonightListings =
+    nightsState.status === 'ready'
+      ? nightsState.nights
+          .filter((n) => n.kind === 'listing')
+          .map((n) => ({
+            id: n.id,
+            title: n.title,
+            startsAt: n.startsAt,
+            venueName: n.venueLabel,
+            city: n.city,
+            neighborhood: n.neighborhood,
+            bandLabel: n.bandLabel,
+            attributionText: n.attributionText,
+            sourceUrl: n.sourceUrl,
+          }))
+      : listings
 
   const groupNameById = useMemo(() => {
     const map = new Map()
@@ -705,12 +835,42 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
         onJoin={handleSearchJoin}
         accountMenuExtra={
           me ? (
-            <SocAvatarEditor
-              locale={locale}
-              me={me}
-              client={client}
-              onAvatarSaved={handleAvatarSaved}
-            />
+            <>
+              <SocAvatarEditor
+                locale={locale}
+                me={me}
+                client={client}
+                onAvatarSaved={handleAvatarSaved}
+              />
+              {client.saveMyProfile ? (
+                <button
+                  type="button"
+                  className="soc-topbar__menu-item"
+                  data-action="open-profile-edit"
+                  data-closes-menu="true"
+                  onClick={() => {
+                    setNotifOpen(false)
+                    setPanel('profile')
+                  }}
+                >
+                  {s.profileEditTitle}
+                </button>
+              ) : null}
+              {client.fetchMyModeration ? (
+                <button
+                  type="button"
+                  className="soc-topbar__menu-item"
+                  data-action="open-appeals"
+                  data-closes-menu="true"
+                  onClick={() => {
+                    setNotifOpen(false)
+                    setPanel('appeals')
+                  }}
+                >
+                  {s.appealsTitle}
+                </button>
+              ) : null}
+            </>
           ) : null
         }
         overlay={
@@ -721,8 +881,18 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
               onClose={() => setNotifOpen(false)}
               onMarkAllRead={handleMarkAllRead}
               onMarkRead={handleMarkRead}
+              onOpen={client.fetchPost ? openNotification : null}
               note={notifNote}
             />
+          ) : panel === 'profile' ? (
+            <SocProfileEditPanel
+              locale={locale}
+              client={client}
+              onClose={() => setPanel(null)}
+              onSaved={handleProfileSaved}
+            />
+          ) : panel === 'appeals' ? (
+            <SocAppealsPanel locale={locale} client={client} onClose={() => setPanel(null)} />
           ) : null
         }
         leftRail={leftRail}
@@ -756,7 +926,26 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
           </section>
         ) : null}
 
-        {state.status === 'ready' ? (
+        {state.status === 'ready' && view.kind === 'night' ? (
+          <SocNightPage
+            locale={locale}
+            client={client}
+            eventId={view.id}
+            onBack={backToFeed}
+            onChanged={loadNights}
+          />
+        ) : null}
+
+        {state.status === 'ready' && view.kind === 'listing' ? (
+          <SocListingPage
+            locale={locale}
+            client={client}
+            listingId={view.id}
+            onBack={backToFeed}
+          />
+        ) : null}
+
+        {state.status === 'ready' && view.kind === 'feed' ? (
           <div>
             <SocComposer
               locale={locale}
@@ -765,7 +954,40 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
               onPost={handlePost}
             />
 
-            <SocTonightRow locale={locale} listings={listings} />
+            <SocTonightRow
+              locale={locale}
+              listings={tonightListings}
+              onOpen={client.fetchListing ? openListing : null}
+            />
+
+            {nightsState.status !== 'unsupported' ? (
+              <section className="soc-nights" id="soc-nights" aria-label={s.nightsTitle}>
+                <h2 className="soc-section-title">{s.nightsTitle}</h2>
+                {nightsState.status === 'loading' ? (
+                  <p className="soc-body" role="status">
+                    {s.nightLoading}
+                  </p>
+                ) : null}
+                {nightsState.status === 'error' ? (
+                  <p className="soc-body" role="alert">
+                    {s.nightsError}
+                  </p>
+                ) : null}
+                {nightsState.status === 'ready' && memberNights.length === 0 ? (
+                  <p className="soc-body">{s.memberNightsEmpty}</p>
+                ) : null}
+                {memberNights.map((n) => (
+                  <SocEventCard
+                    key={n.key}
+                    locale={locale}
+                    night={n}
+                    client={client}
+                    onOpen={openNight}
+                    onChanged={loadNights}
+                  />
+                ))}
+              </section>
+            ) : null}
 
             {myGroups.length > 0 ? (
               <div className="soc-feed__chips" role="group" aria-label={s.groupsTitle}>

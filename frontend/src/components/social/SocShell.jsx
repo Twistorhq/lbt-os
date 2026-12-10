@@ -239,7 +239,18 @@ export default function SocShell({
                 >
                   {dark ? s.themeLight : s.themeDark}
                 </button>
-                {accountMenuExtra}
+                {/* Items marked data-closes-menu (panel openers) close the
+                    menu on tap; the avatar editor's controls do not. */}
+                <div
+                  className="soc-topbar__menu-extra"
+                  onClick={(e) => {
+                    if (e.target.closest && e.target.closest('[data-closes-menu]')) {
+                      setMenuOpen(false)
+                    }
+                  }}
+                >
+                  {accountMenuExtra}
+                </div>
               </div>
             ) : null}
           </div>

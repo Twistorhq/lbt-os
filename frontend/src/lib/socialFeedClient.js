@@ -44,8 +44,12 @@ import {
   FIXTURE_MEMBERS,
   normalizeComment,
   normalizeComments,
+  normalizeEventDetail,
+  normalizeModeration,
+  normalizeNights,
   normalizeFeed,
   normalizeGroups,
+  normalizeListing,
   normalizeListings,
   normalizeNotifications,
   normalizePost,
@@ -68,6 +72,11 @@ export const BLOCKS_PATH = '/social/blocks'
 export const TRUSTED_CONTACTS_PATH = '/social/me/trusted-contacts'
 export const SEARCH_MIN_CHARS = 2
 export const AVATAR_PATH = '/social/profiles/me/avatar'
+export const NIGHTS_PATH = '/social/nights'
+export const EVENTS_PATH = '/social/events'
+export const RSVPS_PATH = '/social/rsvps'
+export const MODERATION_PATH = '/social/me/moderation'
+export const APPEALS_PATH = '/social/safety/appeals'
 export const DEMO_MEMBERS_PATH = '/social/demo/members'
 export const DEMO_BASE_URL = '/api/v1'
 export const DEMO_MEMBER_HEADER = 'X-Demo-Member'
@@ -177,29 +186,13 @@ export async function fetchListings(client = api) {
 export async function fetchMyProfile(client = api) {
   const response = await client.get(MY_PROFILE_PATH)
   const data = response.data || {}
-  const me = {
+  return {
     userId: typeof data.user_id === 'string' ? data.user_id : '',
     displayName: typeof data.display_name === 'string' ? data.display_name : '',
     bio: typeof data.bio === 'string' ? data.bio : null,
     avatarRef: typeof data.avatar_ref === 'string' ? data.avatar_ref : null,
     homeMetro: typeof data.home_metro === 'string' ? data.home_metro : null,
   }
-  // TW-1828: the member card's follow counts come from the member's
-  // own public profile read (ProfileOut carries no counts). A failed
-  // count read leaves the counts off; the card never invents them.
-  if (me.userId) {
-    try {
-      const res = await client.get(`${PROFILES_PATH}/${me.userId}`)
-      const pub = normalizeProfile(res.data)
-      if (pub) {
-        me.followerCount = pub.followerCount
-        me.followingCount = pub.followingCount
-      }
-    } catch {
-      // counts stay absent
-    }
-  }
-  return me
 }
 
 /**
@@ -509,6 +502,148 @@ export async function addTrustedContact(client = api, { name, channel, relations
 }
 
 /**
+ * Nights (TW-1828 finish): GET /social/nights, the composite list of
+ * member events and listings (sibling kinds, TW-1830). Throws on an
+ * off-contract body; the surfaces render their own error state.
+ */
+export async function fetchNights(client = api) {
+  const response = await client.get(NIGHTS_PATH)
+  const nights = normalizeNights(response.data)
+  if (!nights) throw offContract('nights')
+  return nights
+}
+
+/**
+ * One member event (GET /social/events/{id}), the night page's read.
+ * Typed result: ready, unavailable (404: invisible answers exactly
+ * like missing), or error.
+ */
+export async function fetchEvent(client = api, eventId) {
+  try {
+    const response = await client.get(`${EVENTS_PATH}/${eventId}`)
+    const event = normalizeEventDetail(response.data)
+    if (!event) return { status: 'error', event: null }
+    return { status: 'ready', event }
+  } catch (err) {
+    if (isNotFound(err)) return { status: 'unavailable', event: null }
+    return { status: 'error', event: null }
+  }
+}
+
+/**
+ * One listing (GET /social/listings/{listing_id}), the listing detail's
+ * read. Typed: ready, unavailable (404), or error.
+ */
+export async function fetchListing(client = api, listingId) {
+  try {
+    const response = await client.get(`${LISTINGS_PATH}/${encodeURIComponent(listingId)}`)
+    const listing = normalizeListing(response.data)
+    if (!listing) return { status: 'error', listing: null }
+    return { status: 'ready', listing }
+  } catch (err) {
+    if (isNotFound(err)) return { status: 'unavailable', listing: null }
+    return { status: 'error', listing: null }
+  }
+}
+
+/** The backend's refusal text, when it sent one (409 / 403). */
+function refusal(err) {
+  const detail = err && err.response && err.response.data && err.response.data.detail
+  return typeof detail === 'string' ? detail : ''
+}
+
+/**
+ * RSVP to a member event (POST /social/events/{id}/rsvps), then
+ * re-read the event so the screen shows the server's state (going,
+ * requested, or waitlist), never an assumed one. A refusal resolves
+ * to { status: 'refused', reason } with the server's reason text so
+ * the screen can say why; other failures throw.
+ */
+export async function rsvpEvent(client = api, eventId) {
+  try {
+    await client.post(`${EVENTS_PATH}/${eventId}/rsvps`, { event_id: eventId })
+  } catch (err) {
+    const code = err && err.response && err.response.status
+    if (code === 409 || code === 403) return { status: 'refused', reason: refusal(err) }
+    throw err
+  }
+  return fetchEvent(client, eventId)
+}
+
+/** Withdraw the member's own RSVP (POST /social/rsvps/{id}/withdraw). */
+export async function withdrawRsvp(client = api, rsvpId, eventId) {
+  await client.post(`${RSVPS_PATH}/${rsvpId}/withdraw`, {})
+  return fetchEvent(client, eventId)
+}
+
+/** The member's own moderation actions and appeal positions. */
+export async function fetchMyModeration(client = api) {
+  const response = await client.get(MODERATION_PATH)
+  const actions = normalizeModeration(response.data)
+  if (!actions) throw offContract('moderation')
+  return actions
+}
+
+/**
+ * File an appeal (POST /social/safety/appeals), then re-read the
+ * moderation list so the new position (pending) comes from the
+ * server. A 409 (pending, cooldown, or cap) resolves to refused with
+ * the server's reason; the list re-read shows the honest state.
+ */
+export async function fileAppeal(client = api, { targetType, targetId, statement }) {
+  try {
+    await client.post(APPEALS_PATH, {
+      target_type: targetType,
+      target_id: targetId,
+      statement,
+    })
+  } catch (err) {
+    const code = err && err.response && err.response.status
+    if (code === 409) {
+      return { status: 'refused', reason: refusal(err), actions: await fetchMyModeration(client) }
+    }
+    throw err
+  }
+  return { status: 'filed', actions: await fetchMyModeration(client) }
+}
+
+/**
+ * Save the member's own profile fields (TW-1828 finish). The write
+ * path is PUT /social/profiles/me, which REPLACES the whole row, so
+ * the current row is read first and only the edited fields change:
+ * the picture (TW-1829 owns it), locale, and the standing setting are
+ * carried through untouched. Resolves to the fresh profile read.
+ */
+export async function saveMyProfile(client = api, edits) {
+  const current = (await client.get(MY_PROFILE_PATH)).data || {}
+  const payload = {
+    display_name: edits.displayName,
+    bio: edits.bio ? edits.bio : null,
+    avatar_ref: typeof current.avatar_ref === 'string' ? current.avatar_ref : null,
+    home_metro: edits.homeMetro ? edits.homeMetro : null,
+    locale: current.locale === 'es' ? 'es' : 'en',
+    show_attendance_default:
+      typeof edits.showAttendance === 'boolean'
+        ? edits.showAttendance
+        : current.show_attendance_default !== false,
+    show_standing_default: current.show_standing_default !== false,
+  }
+  await client.put(MY_PROFILE_PATH, payload)
+  return fetchMyProfile(client)
+}
+
+/** The member's own editable fields, for the edit form's first paint. */
+export async function fetchMyProfileSettings(client = api) {
+  const data = (await client.get(MY_PROFILE_PATH)).data || {}
+  return {
+    displayName: typeof data.display_name === 'string' ? data.display_name : '',
+    bio: typeof data.bio === 'string' ? data.bio : '',
+    homeMetro: typeof data.home_metro === 'string' ? data.home_metro : '',
+    showAttendance: data.show_attendance_default !== false,
+  }
+}
+
+/**
  * The live client as one injectable object, the shape every feed
  * component consumes. Tests and previews inject a fixture-backed
  * client instead; the default is always this.
@@ -535,6 +670,15 @@ export const liveFeedClient = {
   repostPost: (postId) => repostPost(api, postId),
   uploadMedia: (file) => uploadMedia(api, file),
   searchSocial: (q) => searchSocial(api, q),
+  fetchNights: () => fetchNights(api),
+  fetchListing: (id) => fetchListing(api, id),
+  fetchEvent: (id) => fetchEvent(api, id),
+  rsvpEvent: (id) => rsvpEvent(api, id),
+  withdrawRsvp: (rsvpId, eventId) => withdrawRsvp(api, rsvpId, eventId),
+  fetchMyModeration: () => fetchMyModeration(api),
+  fileAppeal: (args) => fileAppeal(api, args),
+  saveMyProfile: (edits) => saveMyProfile(api, edits),
+  fetchMyProfileSettings: () => fetchMyProfileSettings(api),
   undoRepost: (postId) => undoRepost(api, postId),
   fetchPost: (postId) => fetchPost(api, postId),
   markNotificationRead: (id) => markNotificationRead(api, id),
@@ -626,6 +770,15 @@ export function createDemoFeedClient(memberId = null, httpClient = null) {
     repostPost: (postId) => repostPost(client, postId),
     uploadMedia: (file) => uploadMedia(client, file),
     searchSocial: (q) => searchSocial(client, q),
+    fetchNights: () => fetchNights(client),
+    fetchListing: (id) => fetchListing(client, id),
+    fetchEvent: (id) => fetchEvent(client, id),
+    rsvpEvent: (id) => rsvpEvent(client, id),
+    withdrawRsvp: (rsvpId, eventId) => withdrawRsvp(client, rsvpId, eventId),
+    fetchMyModeration: () => fetchMyModeration(client),
+    fileAppeal: (args) => fileAppeal(client, args),
+    saveMyProfile: (edits) => saveMyProfile(client, edits),
+    fetchMyProfileSettings: () => fetchMyProfileSettings(client),
     undoRepost: (postId) => undoRepost(client, postId),
     fetchPost: (postId) => fetchPost(client, postId),
     markNotificationRead: (id) => markNotificationRead(client, id),
@@ -704,6 +857,45 @@ export function createFixtureBackend() {
       [idOf('cc')]: new Set(),
     },
     seq: 0,
+    // TW-1828 finish fixtures: one member-hosted night in LoHi Run
+    // Club with two going RSVPs, and one active strike on the default
+    // viewer for the appeal screen. Fixture data, labeled as such.
+    events: [
+      {
+        id: 'event-fixture-1',
+        group_id: FIXTURE_FEED.groups[0] ? FIXTURE_FEED.groups[0].id : null,
+        group_name: FIXTURE_FEED.groups[0] ? FIXTURE_FEED.groups[0].name : 'Group',
+        host_user_id: idOf('aa'),
+        title: 'Saturday sunrise run, then coffee',
+        description: 'Easy pace, everyone finishes together. Coffee after.',
+        starts_at: '2026-12-31T14:00:00Z',
+        ends_at: '2026-12-31T16:00:00Z',
+        venue_type: 'venue',
+        venue_name: 'Highland Bridge',
+        coarse_area: 'denver',
+        capacity: 20,
+        status: 'published',
+        rsvps: [
+          { id: 'rsvp-fixture-1', user_id: idOf('aa'), status: 'going' },
+          { id: 'rsvp-fixture-2', user_id: idOf('bb'), status: 'going' },
+        ],
+      },
+    ],
+    moderation: {
+      [meId]: [
+        {
+          id: 'sanction-fixture-1',
+          target_type: 'sanction',
+          level: 'strike',
+          reason_category: 'harassment',
+          scope: null,
+          group_name: null,
+          created_at: '2026-12-01T18:00:00Z',
+          expires_at: null,
+          appeals: [],
+        },
+      ],
+    },
   }
 }
 
@@ -1059,6 +1251,165 @@ export function createFixtureFeedClient(
       const post = backend.posts.find((p) => p.id === postId)
       if (!post || !visibleInFeed(post)) return { status: 'unavailable', post: null }
       return { status: 'ready', post: normalizePost(postOut(post)) }
+    },
+    async fetchNights() {
+      const following = myFollows()
+      const events = backend.events.map((e) => {
+        const going = e.rsvps.filter((r) => r.status === 'going')
+        const friends = going
+          .filter((r) => r.user_id !== memberId && following.has(r.user_id))
+          .map((r) => ({
+            user_id: r.user_id,
+            display_name: (backend.members[r.user_id] || {}).display_name || 'Member',
+          }))
+        const mine = e.rsvps.find((r) => r.user_id === memberId)
+        return {
+          kind: 'member_event',
+          id: e.id,
+          title: e.title,
+          starts_at: e.starts_at,
+          ends_at: e.ends_at,
+          venue_label: e.venue_name,
+          city: e.coarse_area,
+          group_id: e.group_id,
+          group_name: e.group_name,
+          host_display_name: (backend.members[e.host_user_id] || {}).display_name,
+          is_host: e.host_user_id === memberId,
+          going_count: going.length,
+          friends_going: friends,
+          friends_going_count: friends.length,
+          viewer_rsvp_status: mine ? mine.status : null,
+        }
+      })
+      const listings = FIXTURE_FEED.listings.map((l) => ({
+        kind: 'listing',
+        id: l.listing_id,
+        title: l.title,
+        starts_at: l.starts_at,
+        ends_at: l.ends_at,
+        venue_label: l.venue_name,
+        city: l.city,
+        neighborhood: l.neighborhood,
+        band_label: l.band_label,
+        attribution_text: l.attribution_text,
+        primary_source_url: l.primary_source_url,
+      }))
+      return normalizeNights(
+        [...events, ...listings].sort((a, b) =>
+          String(a.starts_at).localeCompare(String(b.starts_at)),
+        ),
+      )
+    },
+    async fetchListing(listingId) {
+      const row = FIXTURE_FEED.listings.find((l) => l.listing_id === listingId)
+      if (!row) return { status: 'unavailable', listing: null }
+      return { status: 'ready', listing: normalizeListing(row) }
+    },
+    async fetchEvent(eventId) {
+      const e = backend.events.find((x) => x.id === eventId)
+      if (!e) return { status: 'unavailable', event: null }
+      const [card] = (await this.fetchNights()).filter((n) => n.id === eventId)
+      const mine = e.rsvps.find((r) => r.user_id === memberId)
+      return {
+        status: 'ready',
+        event: normalizeEventDetail({
+          id: e.id,
+          title: e.title,
+          description: e.description,
+          starts_at: e.starts_at,
+          ends_at: e.ends_at,
+          capacity: e.capacity,
+          going_count: card.goingCount,
+          venue_type: e.venue_type,
+          venue_name: e.venue_name,
+          coarse_area: e.coarse_area,
+          status: e.status,
+          is_host: e.host_user_id === memberId,
+          viewer_rsvp: mine ? { id: mine.id, status: mine.status } : null,
+          group_id: e.group_id,
+          group_name: e.group_name,
+          host_display_name: card.hostName,
+          friends_going: card.friendsGoing.map((f) => ({
+            user_id: f.userId,
+            display_name: f.displayName,
+          })),
+          friends_going_count: card.friendsGoingCount,
+          has_ended: false,
+        }),
+      }
+    },
+    async rsvpEvent(eventId) {
+      const e = backend.events.find((x) => x.id === eventId)
+      if (!e) return { status: 'unavailable', event: null }
+      const mine = e.rsvps.find((r) => r.user_id === memberId)
+      if (mine && mine.status === 'declined') {
+        return { status: 'refused', reason: 'existing RSVP is declined' }
+      }
+      if (!mine) e.rsvps.push({ id: nextId('rsvp'), user_id: memberId, status: 'going' })
+      return this.fetchEvent(eventId)
+    },
+    async withdrawRsvp(rsvpId, eventId) {
+      const e = backend.events.find((x) => x.id === eventId)
+      const mine = e && e.rsvps.find((r) => r.id === rsvpId)
+      if (mine) mine.status = 'declined'
+      return this.fetchEvent(eventId)
+    },
+    async fetchMyModeration() {
+      const rows = (backend.moderation && backend.moderation[memberId]) || []
+      return normalizeModeration({
+        actions: rows.map((a) => {
+          const pending = a.appeals.some((x) => x.status === 'submitted')
+          return {
+            ...a,
+            appeal: {
+              state: pending ? 'pending' : 'eligible',
+              can_file: !pending,
+              appeals_decided: 0,
+              appeals_max: 2,
+              next_eligible_at: null,
+            },
+            my_appeals: a.appeals,
+          }
+        }),
+      })
+    },
+    async fileAppeal({ targetId, statement }) {
+      const rows = (backend.moderation && backend.moderation[memberId]) || []
+      const row = rows.find((a) => a.id === targetId)
+      if (!row) throw new Error('not found')
+      if (row.appeals.some((x) => x.status === 'submitted')) {
+        return {
+          status: 'refused',
+          reason: 'an appeal is already pending for this target',
+          actions: await this.fetchMyModeration(),
+        }
+      }
+      row.appeals.push({
+        id: nextId('appeal'),
+        status: 'submitted',
+        statement,
+        created_at: now(),
+        sla_due_at: null,
+        decided_at: null,
+      })
+      return { status: 'filed', actions: await this.fetchMyModeration() }
+    },
+    async fetchMyProfileSettings() {
+      const m = backend.members[memberId] || {}
+      return {
+        displayName: m.display_name || '',
+        bio: m.bio || '',
+        homeMetro: m.home_metro || 'denver',
+        showAttendance: m.show_attendance_default !== false,
+      }
+    },
+    async saveMyProfile(edits) {
+      const m = backend.members[memberId]
+      m.display_name = edits.displayName
+      m.bio = edits.bio || null
+      m.home_metro = edits.homeMetro || null
+      m.show_attendance_default = edits.showAttendance !== false
+      return { userId: memberId, displayName: m.display_name, bio: m.bio, homeMetro: m.home_metro }
     },
     async markNotificationRead(id) {
       const rows = backend.notificationsByMember[memberId] || []

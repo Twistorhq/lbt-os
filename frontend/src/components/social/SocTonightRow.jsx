@@ -22,7 +22,15 @@ export function formatListingWhen(startsAt, locale = 'en') {
   }).format(d)
 }
 
-export default function SocTonightRow({ locale = 'en', listings = [] }) {
+/**
+ * TW-1828 finish (card spec): the Tonight strip holds listing cards
+ * only. Tapping a card opens the listing detail in the app (onOpen,
+ * GET /social/listings/{id}), never a story and never the source
+ * directly; the detail's source link is the listing's one outbound
+ * action. Without onOpen (older callers) the card keeps its source
+ * link. Listings carry no RSVP and no social proof.
+ */
+export default function SocTonightRow({ locale = 'en', listings = [], onOpen = null }) {
   const s = getStrings(locale).feed
 
   function whenLabel(startsAt) {
@@ -54,6 +62,20 @@ export default function SocTonightRow({ locale = 'en', listings = [] }) {
                 ) : null}
               </>
             )
+            if (onOpen) {
+              return (
+                <button
+                  key={l.id}
+                  type="button"
+                  className="soc-tonight__card"
+                  data-night-kind="listing"
+                  data-listing-id={l.id}
+                  onClick={() => onOpen(l.id)}
+                >
+                  {body}
+                </button>
+              )
+            }
             return l.sourceUrl ? (
               <a
                 key={l.id}

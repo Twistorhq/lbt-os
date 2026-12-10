@@ -2040,3 +2040,137 @@
   outline: none;
   box-shadow: var(--soc-focus-ring);
 }
+
+/* ------------------------------------------------------------------ */
+/* TW-1828 finish: card parts from the card spec (title, proof line,   */
+/* footer line), the night / listing detail, the nights section, the   */
+/* appeal rows, and the Tonight card as a button. Tokens only.         */
+/* ------------------------------------------------------------------ */
+.soc-card__title {
+  font-family: var(--soc-font-display);
+  font-size: var(--soc-text-lede);
+  font-weight: 600;
+  line-height: 1.25;
+  margin: 8px 0 4px;
+}
+
+.soc-card__proof {
+  color: var(--soc-ink);
+  font-weight: 600;
+  font-size: var(--soc-text-caption);
+  margin: 8px 0 0;
+}
+
+.soc-card__footer {
+  color: var(--soc-ink-dim);
+  font-size: var(--soc-text-caption);
+  margin: 10px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--soc-line);
+}
+
+.soc-nights {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.soc-night {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.soc-night .soc-card {
+  align-self: stretch;
+}
+
+.soc-night__going {
+  margin: 8px 0;
+}
+
+.soc-night__friends {
+  font-weight: 700;
+  margin: 0 0 4px;
+}
+
+.soc-night__count,
+.soc-night__state {
+  color: var(--soc-ink-dim);
+  margin: 0 0 8px;
+}
+
+.soc-night__state {
+  color: var(--soc-ink);
+  font-weight: 600;
+}
+
+button.soc-tonight__card {
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.soc-tonight__card:focus-visible,
+.soc-notifs__open:focus-visible {
+  outline: none;
+  box-shadow: var(--soc-focus-ring);
+}
+
+.soc-notifs__open {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--soc-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.soc-appeal {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--soc-line);
+}
+
+.soc-appeal:last-child {
+  border-bottom: none;
+}
+
+.soc-appeal__history {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  color: var(--soc-ink-dim);
+  font-size: var(--soc-text-caption);
+}
+
+.soc-appeals,
+.soc-profile-edit {
+  max-height: 80vh;
+  overflow-y: auto;
+}
+
+/* The card's one primary action (RSVP "I'm going"): light blue, same
+   states as every primary button. */
+.soc-card__action--primary {
+  background: var(--soc-btn-primary-bg);
+  color: var(--soc-btn-primary-text);
+}
+
+.soc-card__action--primary:hover:not(:disabled) {
+  background: var(--soc-btn-primary-bg-hover);
+}
+
+.soc-card__action--primary:active:not(:disabled) {
+  background: var(--soc-btn-primary-bg-active);
+}
+
+.soc-card__action--primary:disabled {
+  background: var(--soc-btn-primary-disabled-bg);
+  color: var(--soc-btn-primary-disabled-text);
+}
