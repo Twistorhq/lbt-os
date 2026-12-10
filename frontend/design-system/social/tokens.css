@@ -252,7 +252,7 @@
   --soc-surface: #1b1e23;         /* cards, rails, sheets */
   --soc-ink: #f5f2ea;             /* Warm White (Sofia sign-off) */
   --soc-ink-dim: #a8a29a;         /* Muted Sand (Sofia sign-off) */
-  --soc-line: rgba(238, 240, 242, 0.14);
+  --soc-line: rgba(245, 242, 234, 0.14);   /* Warm White at 14%, matches --soc-ink */
   --soc-action: #8fd0ff;
   --soc-action-text: #06213a;
   --soc-accent: #8fd0ff;
