@@ -16,11 +16,12 @@ Evidence), **[read]** confirmed by reading the code only.
 
 | | Count |
 |---|---|
-| Controls audited | 74 |
-| WIRED to a named endpoint or route | 73 |
+| Controls audited | 97 (74 in PR #11, 23 added by the meat-finish build) |
+| WIRED to a named endpoint or route | 96 |
 | REMOVED | 1 (the inert search note) |
 | Decorative, dead, or faked remaining | 0 |
-| Surfaces that do not exist yet (named gaps, no control shipped) | 11 |
+| Member-journey gaps (a journey step with no member surface) | 0 |
+| Surfaces still absent outside the member journey (named below) | 6 |
 
 ## Release gate: safety card copy (Rosa B2, founder ruling Dec 9, 2026)
 
@@ -280,3 +281,100 @@ widths, and the video upload proven with a real mp4 post.
   installs blocked). Lib tests (`socialDemoClient`, `socialFeedClient`,
   `socialTheme`) were run under a small vitest-compatible shim: 28 of 28
   pass. Component tests were written but not run. [partly run]
+
+
+## Meat-finish build (claude/social-meat-finish)
+
+Prepared by Twistor Holdings LLC. Built to the founder's card spec
+(header, body, media, actions, footer) and the TW-1830 events
+settlement: member events and listings are sibling kinds, never merged.
+
+### New backend reads
+
+| Route | What it serves | Rules that bind | Tests |
+|---|---|---|---|
+| `GET /social/nights` | Composite list. Every card has `kind`, `id`, `title`, `starts_at`, `ends_at`, `venue_label`, `city`. `member_event` cards add group, host, `going_count`, `friends_going` (up to 5 names) and `friends_going_count`, `viewer_rsvp_status`. `listing` cards add neighborhood, band, attribution, source URL, and **no** going, social-proof, or RSVP keys. Sorted by start; ended entries drop off. | `_can_view_event` for member events, `_listing_visible` (through `list_listings`) for listings, each **before** the merge. Who's going names a member only if the viewer follows them, their `show_attendance_default` is on, there is no block either way, and they are not banned. | `test_social_nights_tw1828.py` (24) [run, service level] |
+| `GET /social/events/{id}` (extended) | The member-event detail now also carries `group_name`, `host_display_name`, `friends_going`, `friends_going_count`, and `has_ended`. | The same social layer, computed only after the existing visibility check. | same file [run, service level] |
+| `GET /social/me/moderation` | The member's own sanctions and bans in the existing subject-safe projections. Each carries its appeal position (`eligible`, `pending`, `cooldown` with `next_eligible_at`, `limit_reached`, or `not_appealable`) and the member's own appeals, with status and dates only. | The same `_appeal_position` rule that `create_appeal` now enforces. Never the staff note, issuer, anchor, reporter, report text, assignee, decider, or outcome note. Readable by suspended and banned members. Audited. | `test_social_my_moderation_tw1828.py` (10) [run, service level]. The existing appeal and desk suites are unchanged (73) [run]. |
+
+`GET /social/nights/{id}` from the parked draft was dropped: member-event
+detail goes through `GET /social/events/{id}`, and listing detail
+through `GET /social/listings/{listing_id}`.
+
+### New and changed controls
+
+| Surface | Control | Calls | Endpoint / route | State change | Status |
+|---|---|---|---|---|---|
+| Account menu | Edit profile | opens the panel, closes the menu | | | WIRED [run] |
+| Account menu | Moderation and appeals | opens the panel, closes the menu | | | WIRED [run] |
+| Profile panel | Display name (1 to 80, required) | payload | `PUT /profiles/me` | | WIRED [run] |
+| Profile panel | Bio (up to 500) | payload | `PUT /profiles/me` | | WIRED [run] |
+| Profile panel | Home metro (Denver at launch; an existing other value is kept) | payload | `PUT /profiles/me` | | WIRED [run] |
+| Profile panel | Show my attendance to people who follow me | payload `show_attendance_default` | `PUT /profiles/me` | controls the "who's going" read | WIRED [run] |
+| Profile panel | Save profile | `saveMyProfile`: reads the row, then PUTs it whole | `GET` then `PUT /profiles/me` | saved, refused (403), or error; picture, locale, and standing setting carried through | WIRED [run] |
+| Profile panel | Close | closes the panel | | | WIRED [run] |
+| Appeals panel | Close | closes the panel | | | WIRED [run] |
+| Appeals panel | Try again | reload | `GET /me/moderation` | loading, error, empty, or list | WIRED [run] |
+| Appeals panel | Appeal text | payload | `POST /safety/appeals` | Send disabled until filled | WIRED [run] |
+| Appeals panel | Send appeal | `fileAppeal`, then re-read | `POST /safety/appeals`, `GET /me/moderation` | in; a refusal is never shown as sent | WIRED [run] |
+| Nights section | Event card: I'm going | `rsvpEvent` | `POST /events/{id}/rsvps`, `GET /events/{id}` | footer shows the server's state | WIRED [run] |
+| Nights section | Event card: Details | opens `?night=<id>` | `GET /events/{id}` | RSVP card | WIRED [run] |
+| RSVP card | Back to your feed | clears the URL | route `/social` | | WIRED [run] |
+| RSVP card | I'm going | `rsvpEvent` | `POST /events/{id}/rsvps`, `GET /events/{id}` | going, requested, or waitlist; refusals say why | WIRED [run] |
+| RSVP card | Can't make it / Leave the waitlist | opens the confirm | | warns that no new RSVP is taken afterwards | WIRED [run] |
+| RSVP card | Cancel my RSVP | `withdrawRsvp` | `POST /rsvps/{id}/withdraw`, `GET /events/{id}` | declined; I'm going is no longer offered | WIRED [run] |
+| RSVP card | Keep it | closes the confirm | | | WIRED [run] |
+| RSVP card | Try again (error state) | reload | `GET /events/{id}` | | WIRED [read] |
+| Listing detail | Back to your feed | clears the URL | route `/social` | | WIRED [run] |
+| Listing detail | See it on the source | link | the listing's own event page (`primary_source_url`), never an API URL | opens the source | WIRED [run] |
+| Notifications | Row text (when it has a post) | `openNotification` | `GET /posts/{id}` (`?post=<id>`) | the post is pinned under "Shared with you" | WIRED [run] |
+| Tonight strip | Card (changed; counted once, in the PR #11 table) | opens `?listing=<id>` instead of linking straight out | `GET /listings/{id}` | listing detail | WIRED [run] |
+
+Video surface: no new controls. Playback refs, the observer, and the
+active slide now key on the feed entry (`feedEntryKey`), so an original
+and its fan-out repost play, pause, and report separately. Proven in
+Chromium with the real `SocVideoScreen` and one post carrying two
+entries [run]:
+
+- **main:** with the first entry on screen, both videos stayed paused and the active marker showed only the bare post id;
+- **this branch:** the visible entry plays, the other pauses, and the active marker shows each entry's own key.
+
+The demo now seeds a video repost (Maya reposts Deshawn's clip), so
+Tomás's local video feed holds both entries.
+
+### Member-journey gap count: 0
+
+| Earlier gap | Now |
+|---|---|
+| Member-hosted night page and RSVP UI | BUILT (event card, RSVP card) |
+| Profile edit | BUILT (profile panel) |
+| Member appeal surface | BUILT (appeals panel) |
+| Listing RSVP | Not a gap: listings have no native RSVP by design (TW-1830). Every listing surface shows none, and the journey asserts the route answers 404. |
+| Safety Desk staff surface | Out of scope by brief (staff tooling). It is a STAFF step in the journey; the HTTP suite runs the desk. |
+| Messaging | Omitted on purpose. |
+
+Still absent, and outside the member journey (no control ships for any
+of them):
+
+1. Group detail and group create.
+2. Unblock (`DELETE /blocks/{id}` exists).
+3. Followers and following lists.
+4. Welfare check-in during a night, and check-in state on the RSVP card. The detail read carries no check-in state, and check-in needs an on-device location verdict.
+5. Showing the exact location: the reveal route exists, but the RSVP card says only "Location not listed yet" and never claims a reveal.
+6. The standing screen, which is still not routed.
+
+### Questions for the founder
+
+1. Card spec action bar: keep Like in the bar and move Congrats and Celebrate into a picker on Like? I have not changed the reactions yet.
+2. Notification "actor avatar": the v7 inbox carries no actor identity by design. Add it, or keep the row without one?
+3. Check-in state on the RSVP card: in this build or a later one?
+4. After a member withdraws an RSVP, the backend refuses a new one (409). The UI warns before cancelling. Is that permanent-decline rule intended?
+5. Home metro accepts any string server-side. Should the server validate against a metro list?
+6. The appeal screen leaves out the staff `outcome_note`. Is any part of the decision text meant for the member?
+
+### Evidence for this build
+
+- **Backend social suite, with import stubs in place of FastAPI and friends (not installable here):** 748 passed. The only failures are the router tests that need real FastAPI. The 14-step HTTP journey passes only through the router-level dispatcher kept outside the repo. [run, with that limit]
+- **Lib tests under a vitest-compatible shim:** `socialAvatarClient` 10, `socialDemoClient` 12, `socialFeedClient` 11, `socialTheme` 6; 39 of 39. The shim caught one real regression from merging main, now fixed: `fetchMyProfile` had drifted from main's pinned contract. [run]
+- **Fixture-preview browser run (Chromium, sample data, React 19 from the workspace), light and dark at 1360 and 390 wide:** every new flow exercised, 0 page errors, 0 purple controls out of 61 per view. [run]
+- **Not run here:** real vitest, including the new `SocNights`, `SocAccountPanels`, and `SocVideoEntries` component tests; `vite build`; the browser journey against the demo; the backend suite over real FastAPI.
