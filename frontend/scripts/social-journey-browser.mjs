@@ -142,6 +142,15 @@ async function runCombo(browser, combo) {
     await row.getByRole('button', { name: 'Following', exact: true }).waitFor()
   })
 
+  // Fix round: join BEFORE like/comment/block. Priya's "Porch garden
+  // swap" is a LoHi Neighbors group post, so it is (correctly) absent
+  // from Tomás's feed until he is a member.
+  record('join a group', async () => {
+    const row = page.locator('#soc-groups .soc-group-row', { hasText: 'LoHi Neighbors' })
+    await row.getByRole('button', { name: 'Join', exact: true }).click()
+    await row.getByText('Joined').waitFor()
+  })
+
   record('post Quick, Update, and Video (video uploaded first)', async () => {
     const composer = page.locator('.soc-composer')
     await composer.locator('[data-format=quick]').click()
@@ -204,13 +213,6 @@ async function runCombo(browser, combo) {
     await page.getByRole('button', { name: 'Mark all read', exact: true }).click()
     await badge.waitFor({ state: 'detached' })
     await page.getByRole('button', { name: 'Close notifications', exact: true }).click()
-  })
-
-  record('join a group', async () => {
-    await asMember(page, 'Tomás Rivera')
-    const row = page.locator('#soc-groups .soc-group-row', { hasText: 'LoHi Neighbors' })
-    await row.getByRole('button', { name: 'Join', exact: true }).click()
-    await row.getByText('Joined').waitFor()
   })
 
   record('launch listings render: stored set, soonest first, attribution', async () => {
