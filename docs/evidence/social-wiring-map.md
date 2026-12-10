@@ -186,6 +186,61 @@ not a client fix.
 
 ## Evidence
 
+### Correction to commit 682fe34 and to the first report (fix round, Dec 9, 2026)
+
+Commit 682fe34's message says the journey test runs "over the real
+social router (FastAPI TestClient)". That overstates what ran. At that
+point:
+
+- **The journey's FastAPI TestClient harness had never run.** FastAPI is
+  not installed in the authoring workspace and could not be installed.
+  The 13 steps were run only through a separate router-level dispatcher
+  (kept outside the repo) that **replaced** `make_transport` with its
+  own code. That dispatcher called the real route functions with real
+  pydantic validation, but it never built the FastAPI app. So it could
+  not see the harness's own bug: in the real assembly every route
+  answered **422** ("Field required" on a phantom `request` query
+  parameter). "HTTP half: all 13 pass" was not true of the test as
+  written.
+- **The "30 pre-existing HTTP-only failures" figure was an artifact of
+  that workspace.** They were the router tests failing against the
+  import stubs used there in place of FastAPI and friends. The proof
+  run in a real environment found no such failures: main 681 passed;
+  this branch 715 passed and 2 failed, both in the journey file.
+
+What this fix round did and ran:
+
+- Found the 422 cause by reading the code. The module used
+  `from __future__ import annotations`, so the harness dependency
+  `claims(request: Request)` carried `"Request"` as a string, and
+  FastAPI could not resolve it from module globals. The fix drops the
+  future import, pins the annotation with an assert, and adds
+  `test_harness_reaches_the_router_not_a_422`.
+  **Not run over real FastAPI here**: still not installable in this
+  workspace. Real totals must come from the next proof run.
+- Merged current `main` (TW-1827, TW-1829) into the branch. This was a
+  merge, not a rebase, because CLAUDE.md forbids rebasing pushed
+  history and force-pushing. This branch's bucket migration is
+  renumbered from v8 to **v9**, since TW-1829 took v8 on main first.
+- Backend social suite in this workspace, still on import stubs:
+  711 passed. The 30 stub-caused router failures remain, plus the 2
+  journey-harness tests, which need real FastAPI. Read these numbers
+  as a smoke check only, not as a total.
+- Fixture-preview browser audit re-run after the token swaps: 4 of 4
+  combinations, 0 purple controls out of 57 per view, 0 page errors.
+  Sample data and React 19, so it checks the styling, not the live
+  wiring.
+- Not run here: frontend vitest suite, `vite build`, the browser
+  journey against the demo (no node_modules, backend venv, or
+  Playwright install).
+
+Totals reported by the proof run (Zeke), not run by the author:
+frontend vitest 314/314, `vite build` clean, search tests 33/33, dark
+mode and buttons verified in a real browser in both themes at both
+widths, and the video upload proven with a real mp4 post.
+
+### Original evidence as first written (superseded where it conflicts with the correction above)
+
 - Backend social suite with HTTP-layer import stubs (FastAPI, slowapi,
   supabase, and others are not installed here and could not be
   installed): **686 passed** (650 before this branch, +33 search /
