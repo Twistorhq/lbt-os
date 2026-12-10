@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import SocScreen from './SocScreen'
 import { formatRelativeTime } from './SocPostCard'
 import { fill, getStrings } from './strings'
-import { isVideoRef } from '../../lib/socialFeed'
+import { feedEntryKey, isVideoRef } from '../../lib/socialFeed'
 import { liveFeedClient } from '../../lib/socialFeedClient'
 import './social.css'
 
@@ -257,7 +257,7 @@ export default function SocVideoScreen({
             const liked = post.viewerReactions.includes('like')
             return (
               <section
-                key={post.id}
+                key={feedEntryKey(post)}
                 className="soc-video__slide"
                 data-post-id={post.id}
                 aria-label={authorLabel(post)}
