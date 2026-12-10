@@ -28,8 +28,7 @@ asserts the listing gap is a 404, not a fake success.
 Prepared by Twistor Holdings LLC
 """
 
-from __future__ import annotations
-
+import inspect
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -73,6 +72,13 @@ def make_transport(db):
     from app.limiter import limiter
     from app.social import router as social_router
 
+    # The limiter's in-memory buckets are process-wide and keyed on the
+    # TestClient's address; start each journey from empty buckets so
+    # an earlier test's calls (reports are 10/hour) cannot refuse a
+    # step here with a 429.
+    reset = getattr(limiter, "reset", None)
+    if reset is not None:
+        reset()
     app = FastAPI()
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
@@ -83,6 +89,14 @@ def make_transport(db):
         if not member:
             raise HTTPException(status_code=401, detail="missing credentials")
         return {"sub": member}
+
+    # Fix round: this module must NOT use `from __future__ import
+    # annotations`. With it, the annotation above is the string
+    # "Request", FastAPI resolves it against module globals (where
+    # Request is not imported), treats `request` as a required query
+    # parameter, and every route answers 422 before reaching the
+    # router. Pin the real class so that can never come back silently.
+    assert inspect.signature(claims).parameters["request"].annotation is Request
 
     app.dependency_overrides[get_db] = lambda: db
     app.dependency_overrides[social_router._verified_claims] = claims
@@ -415,6 +429,19 @@ def test_search_route_refusals_over_http(world):
     assert status == 403
     status, body = call(world["priya"], "GET", "/search", params={"q": "deshawn"})
     assert status == 200 and body["people"] == [], "a banned member is invisible"
+
+
+def test_harness_reaches_the_router_not_a_422(world):
+    """Fix-round regression pin: the transport itself must hand
+    requests to the route functions. A 422 here means the harness,
+    not the product, refused the call."""
+    call = make_transport(world["db"])
+    status, _ = call(None, "GET", "/feed")
+    assert status == 401, "no session must be the router's 401"
+    status, _ = call(world["stranger"], "GET", "/profiles/me")
+    assert status == 404, "a new member has no profile yet"
+    status, feed = call(world["maya"], "GET", "/feed")
+    assert status == 200 and isinstance(feed, list)
 
 
 def test_journey_steps_are_named_once():
