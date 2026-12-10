@@ -104,13 +104,14 @@ the choice is saved per member in local storage, because the profile
 row has no settings field. The venue scheme stays context-switched and
 dark in both themes; the consent flow stays a day surface.
 
-Contrast (WCAG 2.x, computed Dec 9, 2026; disabled states are exempt
+Contrast (WCAG 2.x, computed Dec 9, 2026, updated for Sofia's sign-off swaps; disabled states are exempt
 and are listed for reference):
 
 | Pair | Light | Dark |
 |---|---|---|
-| Primary text on primary | 8.97 | 9.82 |
-| Primary hover / active | 7.51 / 6.08 | 11.20 / 8.22 |
+| Primary text on primary (one pair, #8fd0ff / #06213a) | 9.82 | 9.82 |
+| Primary hover / active | 7.94 / 6.42 | 11.20 / 8.22 |
+| Body ink / dim ink on canvas (dark: Warm White / Muted Sand) | n/a | 16.49 / 7.29 |
 | Secondary text on secondary | 13.06 | 11.01 |
 | Secondary active | 9.76 | 7.53 |
 | Danger text on danger | 6.57 | 7.03 |

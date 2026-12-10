@@ -10,15 +10,15 @@
  * surfaces. Social runs two schemes built from the two existing brand
  * palettes in twistor_core.design_intelligence, over one shared spine:
  *
- *   DAY   - Arroz con Leche. Warm paper canvas, ink text, indigo-violet
- *           as structure. The default for every member surface: feed,
+ *   DAY   - Arroz con Leche. Warm paper canvas, ink text, light blue
+ *           actions (TW-1828; indigo-violet until then). The default for every member surface: feed,
  *           groups, events, profile, ghost town, public index. Consumer
  *           social products live in daylight and in every lighting
  *           condition; a clean light scheme is the corporate-clean face
  *           applied to a consumer app, and it keeps the broadest
  *           audience (including older members) reading comfortably.
- *   VENUE - Medianoche. Near-black canvas, warm white text, violet mist
- *           accents, boosted type sizes. NOT a user theme toggle: the
+ *   VENUE - Medianoche. Near-black canvas, warm white text, light blue
+ *           accents (TW-1828), boosted type sizes. NOT a user theme toggle: the
  *           app switches by context for the moments that physically
  *           happen in dark rooms: Door Pass door mode (TW-647 2.3), the
  *           live check-in session (TW-646 7.1 to 7.4), and the venue
@@ -41,9 +41,11 @@
  * blue and SECONDARY gray, with a separate danger treatment, each with
  * hover, active, disabled, and focus states, in both member themes.
  * Links and active states move from indigo to blue with them. The
- * violet family stays defined above as the shared brand spine (the
- * wordmark heritage and the TEEN band chip, a badge, not a control),
- * but no Social button reads it. The button hexes below are new
+ * violet family stays defined above as the shared brand spine and is
+ * read only by the TEEN band chip (a badge, not a control); no Social
+ * button reads it. Palette sign-off (Sofia, TW-1828 fix round): one
+ * primary pair in both themes, #8fd0ff on #06213a; dark ink returns to
+ * Warm White and Muted Sand. The button hexes below are new
  * Social values, contrast-checked (ratios in README.md, TW-1828).
  *
  * MEMBER THEMES (TW-1828): member surfaces also carry
@@ -67,9 +69,10 @@
 /* ------------------------------------------------------------------ */
 :root {
   /* Brand violet family (shared with every Twistor surface) */
-  --soc-violet: #7c5cff;        /* Indigo Violet: accent, focus on dark */
-  --soc-violet-deep: #4a2fd6;   /* Indigo Deep: primary action, structure */
-  --soc-violet-mist: #b9a8ff;   /* Violet Mist: accent text on dark */
+  /* Brand spine only since TW-1828: no Social control reads these. */
+  --soc-violet: #7c5cff;        /* Indigo Violet: brand reference, unused by controls */
+  --soc-violet-deep: #4a2fd6;   /* Indigo Deep: TEEN band chip outline and text (day) */
+  --soc-violet-mist: #b9a8ff;   /* Violet Mist: TEEN band chip outline and text (dark) */
 
   /* Brand neutrals shared across schemes */
   --soc-warm-white: #f5f2ea;    /* text on dark, text on violet-deep */
@@ -128,18 +131,18 @@
   --soc-ink: #1a1712;             /* primary text */
   --soc-ink-dim: #6e675c;         /* Muted Clay: secondary text */
   --soc-line: rgba(26, 23, 18, 0.12);
-  --soc-action: #8ccdf7;          /* TW-1828 light blue fills (badges, avatars) */
-  --soc-action-text: #08263f;     /* deep navy text on light blue */
+  --soc-action: #8fd0ff;          /* TW-1828 light blue fills (badges, avatars) */
+  --soc-action-text: #06213a;     /* deep navy text on light blue */
   --soc-accent: #1f5f99;          /* links, active states: deep blue */
   --soc-chip-bg: rgba(31, 95, 153, 0.09);
   --soc-shadow-pop: rgba(26, 23, 18, 0.22); /* floating panels on paper */
   --soc-focus-color: #1f6fb2;
 
   /* TW-1828 button system, light. Primary light blue, secondary gray. */
-  --soc-btn-primary-bg: #8ccdf7;
+  --soc-btn-primary-bg: #8fd0ff;  /* one primary pair, both themes */
   --soc-btn-primary-bg-hover: #6dbdf2;
   --soc-btn-primary-bg-active: #4faae9;
-  --soc-btn-primary-text: #08263f;
+  --soc-btn-primary-text: #06213a;
   --soc-btn-primary-disabled-bg: #d9ebf7;
   --soc-btn-primary-disabled-text: #5d7182;
   --soc-btn-secondary-bg: #e6e6e8;
@@ -177,7 +180,7 @@
   --soc-chip-18-bg: #1a1712;      /* Ink: the black chip */
   --soc-chip-18-text: #f5f2ea;
   --soc-chip-18-line: transparent; /* day: the fill defines the edge */
-  --soc-chip-teen-line: #4a2fd6;  /* Indigo Deep outline */
+  --soc-chip-teen-line: #4a2fd6;  /* = --soc-violet-deep; TEEN chip only */
   --soc-chip-teen-text: #4a2fd6;
 }
 
@@ -247,8 +250,8 @@
 [data-social-theme="dark"]:not([data-social-scheme="venue"]) {
   --soc-canvas: #121417;          /* graphite night */
   --soc-surface: #1b1e23;         /* cards, rails, sheets */
-  --soc-ink: #eef0f2;
-  --soc-ink-dim: #a6acb4;
+  --soc-ink: #f5f2ea;             /* Warm White (Sofia sign-off) */
+  --soc-ink-dim: #a8a29a;         /* Muted Sand (Sofia sign-off) */
   --soc-line: rgba(238, 240, 242, 0.14);
   --soc-action: #8fd0ff;
   --soc-action-text: #06213a;
