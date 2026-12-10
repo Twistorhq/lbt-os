@@ -2174,3 +2174,170 @@ button.soc-tonight__card:focus-visible,
   background: var(--soc-btn-primary-disabled-bg);
   color: var(--soc-btn-primary-disabled-text);
 }
+
+/* ------------------------------------------------------------------ */
+/* TW-1828 card spec: the post card's five parts. Header (chain on the */
+/* context line, follow and more at the right edge), action bar with   */
+/* stroke icons and counts, the reaction picker, See more, the small   */
+/* photo on a quick post, and the footer line. Tokens only.            */
+/* ------------------------------------------------------------------ */
+.soc-card__icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.soc-card__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.soc-card__action--compact {
+  flex: 0 0 auto;
+  padding: 0 12px;
+}
+
+.soc-card__count {
+  font-variant-numeric: tabular-nums;
+}
+
+.soc-card__chain {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0 0;
+  color: var(--soc-ink-dim);
+  font-size: var(--soc-text-caption);
+}
+
+.soc-card__chain .soc-card__icon {
+  width: 14px;
+  height: 14px;
+}
+
+.soc-card__more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--soc-touch-min);
+  height: var(--soc-touch-min);
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--soc-ink-dim);
+  cursor: pointer;
+}
+
+.soc-card__more:hover {
+  background: var(--soc-btn-secondary-bg-hover);
+}
+
+.soc-card__more:active,
+.soc-card__more[aria-expanded='true'] {
+  background: var(--soc-btn-secondary-bg-active);
+}
+
+.soc-card__more:focus-visible,
+.soc-card__see-more:focus-visible {
+  outline: none;
+  box-shadow: var(--soc-focus-ring);
+}
+
+.soc-card__picker {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.soc-card__picker .soc-card__action {
+  flex: 0 0 auto;
+}
+
+.soc-card__see-more {
+  border: none;
+  background: transparent;
+  color: var(--soc-accent);
+  font: inherit;
+  font-weight: 600;
+  padding: 0;
+  margin: 0 0 8px;
+  cursor: pointer;
+}
+
+.soc-card__caption {
+  margin-top: 8px;
+}
+
+.soc-card__media-wrap--small .soc-card__media img {
+  max-width: 220px;
+}
+
+.soc-notifs__glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--soc-chip-bg);
+  color: var(--soc-accent);
+  font-size: var(--soc-text-caption);
+  font-weight: 700;
+}
+
+.soc-notifs__row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.soc-notifs__item[data-read='false'] .soc-notifs__glyph {
+  box-shadow: 0 0 0 2px var(--soc-accent);
+}
+
+.soc-people-row {
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.soc-people-row__who {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.soc-search__option .soc-card__avatar {
+  flex: none;
+}
+
+.soc-card__actions {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.soc-card__follow {
+  flex: none;
+  align-self: flex-start;
+}
+
+/* Phones: the action bar keeps icons and counts; the words stay in the
+   accessible name (visually hidden, still read aloud). */
+@media (max-width: 520px) {
+  .soc-card__action-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .soc-card__action {
+    padding: 0 6px;
+  }
+}

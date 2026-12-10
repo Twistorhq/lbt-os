@@ -16,8 +16,8 @@ Evidence), **[read]** confirmed by reading the code only.
 
 | | Count |
 |---|---|
-| Controls audited | 97 (74 in PR #11, 23 added by the meat-finish build) |
-| WIRED to a named endpoint or route | 96 |
+| Controls audited | 99 (74 in PR #11, 25 added by the meat-finish build) |
+| WIRED to a named endpoint or route | 98 |
 | REMOVED | 1 (the inert search note) |
 | Decorative, dead, or faked remaining | 0 |
 | Member-journey gaps (a journey step with no member surface) | 0 |
@@ -378,3 +378,37 @@ of them):
 - **Lib tests under a vitest-compatible shim:** `socialAvatarClient` 10, `socialDemoClient` 12, `socialFeedClient` 11, `socialTheme` 6; 39 of 39. The shim caught one real regression from merging main, now fixed: `fetchMyProfile` had drifted from main's pinned contract. [run]
 - **Fixture-preview browser run (Chromium, sample data, React 19 from the workspace), light and dark at 1360 and 390 wide:** every new flow exercised, 0 page errors, 0 purple controls out of 61 per view. [run]
 - **Not run here:** real vitest, including the new `SocNights`, `SocAccountPanels`, and `SocVideoEntries` component tests; `vite build`; the browser journey against the demo; the backend suite over real FastAPI.
+
+
+### Card spec pass (founder's card system document)
+
+The post card now follows the five-part form: header, body, media,
+action bar, footer.
+
+- **Header:** round avatar and name. The context line carries time, group or metro scope, and the chain line ("Priya Nair reposted"). Follow and the More menu sit at the right edge.
+- **Body by format:** video posts put the clip first with the caption under it. A photo on a quick post renders small. An update longer than 600 characters collapses behind "See more".
+- **Action bar:** Like, Comment, Repost, Share, in that order, with stroke icons and counts. On phones it shows icons and counts only; the words stay in each button's accessible name.
+- **Footer line:** "From your metro and the people you follow" on video posts.
+
+Other cards in this pass:
+
+- **People card** (people rail and search results): avatar, name, bio, home metro, and follower count.
+- **Notification row:** the avatar slot shows the notification's kind, never an actor, because the v7 inbox carries no actor identity by design. This is founder question 2, still open.
+
+| Surface | Control | Calls | Endpoint | State change | Status |
+|---|---|---|---|---|---|
+| Post card | More reactions (beside Like) | toggles the picker | | shows Congrats and Celebrate | WIRED [run] |
+| Post card | Congrats / Celebrate (now inside the picker; counted once, in the PR #11 table) | `addReaction` / `removeReaction` | `POST` / `DELETE /posts/{id}/reactions` | count, pressed | WIRED [run] |
+| Post card | See more / See less (long updates) | expands the body | | full text | WIRED [run] |
+| Post card | More (moved to the header's right edge; counted once) | toggles Report / Block | | | WIRED [run] |
+
+Founder question 1 is resolved provisionally, pending the founder's
+word: the bar is exactly Like, Comment, Repost, Share, with the two
+existing reactions kept and wired behind "More reactions" rather than
+deleted.
+
+Fix found by the re-run: blocking a member left a night they host on
+screen until a refresh. The server already hides it (`_can_view_event`
+binds blocks with the host); the feed now re-reads the nights after a
+block. `SocNights.test.jsx` pins this; the fixture-preview re-run
+showed 0 leftover cards in all four combinations [run].

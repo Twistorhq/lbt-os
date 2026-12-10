@@ -71,19 +71,33 @@ export default function SocNotificationsPanel({
                 className="soc-notifs__item"
                 data-read={n.read ? 'true' : 'false'}
               >
-                {onOpen && n.postId ? (
-                  <button
-                    type="button"
-                    className="soc-notifs__open"
-                    data-action="open-notification"
-                    onClick={() => onOpen(n)}
-                  >
-                    {n.text}
-                  </button>
-                ) : (
-                  <p className="soc-notifs__text">{n.text}</p>
-                )}
-                <p className="soc-notifs__meta">{formatRelativeTime(n.createdAt, s)}</p>
+                {/* Card spec "notification row". The avatar slot shows the
+                    kind, never an actor: the v7 inbox carries no actor
+                    identity by design (founder question pending). */}
+                <div className="soc-notifs__row">
+                  <span className="soc-notifs__glyph" aria-hidden="true">
+                    {(s.notifKinds[n.kind] || s.notifKinds.other).charAt(0)}
+                  </span>
+                  <div>
+                    {onOpen && n.postId ? (
+                      <button
+                        type="button"
+                        className="soc-notifs__open"
+                        data-action="open-notification"
+                        onClick={() => onOpen(n)}
+                      >
+                        {n.text}
+                      </button>
+                    ) : (
+                      <p className="soc-notifs__text">{n.text}</p>
+                    )}
+                    <p className="soc-notifs__meta">
+                      {[s.notifKinds[n.kind] || s.notifKinds.other, formatRelativeTime(n.createdAt, s)]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  </div>
+                </div>
                 {!n.read && onMarkRead ? (
                   <button
                     type="button"

@@ -1254,7 +1254,9 @@ export function createFixtureFeedClient(
     },
     async fetchNights() {
       const following = myFollows()
-      const events = backend.events.map((e) => {
+      const events = backend.events
+        .filter((e) => !isBlockedPair(e.host_user_id))
+        .map((e) => {
         const going = e.rsvps.filter((r) => r.status === 'going')
         const friends = going
           .filter((r) => r.user_id !== memberId && following.has(r.user_id))

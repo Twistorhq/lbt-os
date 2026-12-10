@@ -24,6 +24,59 @@ export function formatRelativeTime(iso, s, now = Date.now()) {
 
 const REACTION_LABELS = { like: 'like', congrats: 'congrats', celebrate: 'celebrate' }
 
+// TW-1828 card spec: an update longer than this collapses behind
+// "See more"; nothing truncates without a way to read the rest.
+export const BODY_CLAMP_CHARS = 600
+
+/** Social's own hand-drawn stroke icons for the action bar. */
+function ActionIcon({ name }) {
+  const paths = {
+    like: <path d="M12 20.2s-7-4.3-7-9.6A3.9 3.9 0 0 1 12 8.3a3.9 3.9 0 0 1 7 2.3c0 5.3-7 9.6-7 9.6Z" />,
+    comment: (
+      <path d="M5.2 17.6 4 20.4l3.4-1.2c1.3.6 2.9 1 4.6 1 4.7 0 8.2-3.1 8.2-6.9S16.7 6.4 12 6.4 3.8 9.5 3.8 13.3c0 1.6.5 3 1.4 4.3Z" />
+    ),
+    repost: (
+      <>
+        <path d="M6.4 9.6V8.2a2 2 0 0 1 2-2h9l-2.4-2.4" />
+        <path d="M17.6 14.4v1.4a2 2 0 0 1-2 2h-9l2.4 2.4" />
+      </>
+    ),
+    share: (
+      <>
+        <path d="M12 15.2V4.4" />
+        <path d="m8.2 8 3.8-3.6L15.8 8" />
+        <path d="M6.2 12.4v5.4a1.8 1.8 0 0 0 1.8 1.8h8a1.8 1.8 0 0 0 1.8-1.8v-5.4" />
+      </>
+    ),
+    react: (
+      <>
+        <circle cx="12" cy="12" r="7.6" />
+        <path d="M9.2 13.8c.7.9 1.7 1.4 2.8 1.4s2.1-.5 2.8-1.4" />
+        <path d="M9.6 10h.01M14.4 10h.01" />
+      </>
+    ),
+    more: (
+      <>
+        <path d="M6.4 12h.01M12 12h.01M17.6 12h.01" />
+      </>
+    ),
+  }
+  return (
+    <svg
+      className="soc-card__icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {paths[name]}
+    </svg>
+  )
+}
+
 // TW-1828: the report categories a member can pick, in the backend's
 // ReportCreate vocabulary. Labels live in the strings catalog.
 export const REPORT_CATEGORIES = [
@@ -146,6 +199,8 @@ export default function SocPostCard({
   const [reportState, setReportState] = useState('idle')
   const [blockConfirm, setBlockConfirm] = useState(false)
   const [blockState, setBlockState] = useState('idle')
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [expanded, setExpanded] = useState(false)
 
   const isMine = Boolean(me && post.authorId === me.userId)
   const authorProfile = profiles ? profiles[post.authorId] : null
@@ -385,12 +440,6 @@ export default function SocPostCard({
       data-post-id={post.id}
       data-format={post.format}
     >
-      {post.repostOf || post.repostedById ? (
-        <p className="soc-card__chain" data-testid="repost-chain">
-          {reposterLabel}
-        </p>
-      ) : null}
-
       <header className="soc-card__head">
         <SocAvatar
           name={authorLabel}
@@ -406,16 +455,34 @@ export default function SocPostCard({
             {post.postType === 'celebration' ? ` · ${s.celebrationPost}` : null}
             {post.postType === 'event_recap' ? ` · ${s.recapPost}` : null}
           </p>
+          {post.repostOf || post.repostedById ? (
+            <p className="soc-card__chain" data-testid="repost-chain">
+              <ActionIcon name="repost" />
+              {reposterLabel}
+            </p>
+          ) : null}
         </div>
         {showFollow ? (
           <button
             type="button"
-            className="soc-btn soc-btn--text soc-card__follow"
+            className="soc-btn soc-btn--text soc-btn--sm soc-card__follow"
             aria-pressed={following}
             disabled={followBusy}
             onClick={toggleFollow}
           >
             {following ? s.following : s.follow}
+          </button>
+        ) : null}
+        {canReport || canBlock ? (
+          <button
+            type="button"
+            className="soc-card__more"
+            aria-expanded={moreOpen}
+            aria-label={s.more}
+            data-action="more"
+            onClick={() => setMoreOpen((v) => !v)}
+          >
+            <ActionIcon name="more" />
           </button>
         ) : null}
       </header>
@@ -448,51 +515,67 @@ export default function SocPostCard({
             />
           ) : null}
         </div>
+      ) : post.format === 'video' ? (
+        <>
+          <PostMedia post={post} />
+          {post.body ? <p className="soc-card__body soc-card__caption">{post.body}</p> : null}
+        </>
       ) : (
         <>
-          <p className="soc-card__body">{post.body}</p>
-          <PostMedia post={post} />
+          <p className="soc-card__body">
+            {!expanded && post.body.length > BODY_CLAMP_CHARS
+              ? `${post.body.slice(0, BODY_CLAMP_CHARS).trimEnd()}...`
+              : post.body}
+          </p>
+          {post.body.length > BODY_CLAMP_CHARS ? (
+            <button
+              type="button"
+              className="soc-card__see-more"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((v) => !v)}
+            >
+              {expanded ? s.seeLess : s.seeMore}
+            </button>
+          ) : null}
+          <div className={post.format === 'quick' ? 'soc-card__media-wrap--small' : undefined}>
+            <PostMedia post={post} />
+          </div>
         </>
       )}
 
-      <div className="soc-card__counts">
-        <span>
-          {s.like} {post.reactionCounts.like}
-        </span>
-        <span>
-          {s.comments} {post.commentCount}
-        </span>
-        <span>
-          {s.repost} {carried.repostCount}
-        </span>
-      </div>
-
       <div className="soc-card__actions" role="group" aria-label={post.id}>
-        {Object.keys(REACTION_LABELS).map((kind) => {
-          const active = post.viewerReactions.includes(kind)
-          return (
-            <button
-              key={kind}
-              type="button"
-              className="soc-card__action"
-              aria-pressed={active}
-              data-reaction={kind}
-              disabled={busy}
-              onClick={() => toggleReaction(kind)}
-            >
-              {s[REACTION_LABELS[kind]]}
-              {post.reactionCounts[kind] > 0 ? ` (${post.reactionCounts[kind]})` : ''}
-            </button>
-          )
-        })}
+        <button
+          type="button"
+          className="soc-card__action"
+          aria-pressed={post.viewerReactions.includes('like')}
+          data-reaction="like"
+          disabled={busy}
+          onClick={() => toggleReaction('like')}
+        >
+          <ActionIcon name="like" />
+          <span className="soc-card__action-label">{s.like}</span>{' '}
+          <span className="soc-card__count">{post.reactionCounts.like}</span>
+        </button>
+        <button
+          type="button"
+          className="soc-card__action soc-card__action--compact"
+          aria-expanded={pickerOpen}
+          aria-label={s.moreReactions}
+          data-action="react"
+          onClick={() => setPickerOpen((v) => !v)}
+        >
+          <ActionIcon name="react" />
+        </button>
         <button
           type="button"
           className="soc-card__action"
           aria-expanded={commentsOpen}
+          data-action="comment"
           onClick={toggleComments}
         >
-          {s.comment}
-          {post.commentCount > 0 ? ` (${post.commentCount})` : ''}
+          <ActionIcon name="comment" />
+          <span className="soc-card__action-label">{s.comment}</span>{' '}
+          <span className="soc-card__count">{post.commentCount}</span>
         </button>
         <button
           type="button"
@@ -502,24 +585,33 @@ export default function SocPostCard({
           disabled={busy}
           onClick={repost}
         >
-          {s.repost}
-          {carried.repostCount > 0 ? ` (${carried.repostCount})` : ''}
+          <ActionIcon name="repost" />
+          <span className="soc-card__action-label">{s.repost}</span>{' '}
+          <span className="soc-card__count">{carried.repostCount}</span>
         </button>
-        <button type="button" className="soc-card__action" onClick={share}>
-          {s.share}
+        <button type="button" className="soc-card__action" data-action="share" onClick={share}>
+          <ActionIcon name="share" />
+          <span className="soc-card__action-label">{s.share}</span>
         </button>
-        {canReport || canBlock ? (
-          <button
-            type="button"
-            className="soc-card__action"
-            aria-expanded={moreOpen}
-            data-action="more"
-            onClick={() => setMoreOpen((v) => !v)}
-          >
-            {s.more}
-          </button>
-        ) : null}
       </div>
+      {pickerOpen ? (
+        <div className="soc-card__picker" role="group" aria-label={s.moreReactions}>
+          {['congrats', 'celebrate'].map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              className="soc-card__action"
+              aria-pressed={post.viewerReactions.includes(kind)}
+              data-reaction={kind}
+              disabled={busy}
+              onClick={() => toggleReaction(kind)}
+            >
+              <span className="soc-card__action-label">{s[REACTION_LABELS[kind]]}</span>{' '}
+              <span className="soc-card__count">{post.reactionCounts[kind]}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
       {moreOpen ? (
         <div className="soc-card__safety" role="group" aria-label={s.more}>
           {canReport ? (
@@ -651,6 +743,10 @@ export default function SocPostCard({
         <p className="soc-card__share-note" role="alert">
           {s.actionFailed}
         </p>
+      ) : null}
+
+      {post.format === 'video' && !post.repostOf ? (
+        <p className="soc-card__footer">{s.videoScope}</p>
       ) : null}
 
       {commentsOpen ? (

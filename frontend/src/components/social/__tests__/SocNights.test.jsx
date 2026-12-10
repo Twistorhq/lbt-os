@@ -103,6 +103,19 @@ describe('Nights section and member event card', () => {
   })
 })
 
+describe('Blocks bind on nights', () => {
+  it('a night hosted by a member you block leaves the screen without a refresh', async () => {
+    await ready()
+    await waitFor(() => expect(eventCard()).not.toBeNull())
+    const post = document.querySelector('[data-post-id="post-fixture-1"]')
+    fireEvent.click(within(post).getByRole('button', { name: 'More' }))
+    fireEvent.click(within(post).getByRole('button', { name: 'Block' }))
+    fireEvent.click(within(within(post).getByRole('alertdialog')).getByRole('button', { name: 'Block' }))
+    await waitFor(() => expect(eventCard()).toBeNull())
+    expect(await screen.findByText(/No nights from your groups yet/)).toBeInTheDocument()
+  })
+})
+
 describe('RSVP card (night page)', () => {
   it('opens from the card, RSVPs, then cancels with the honest warning', async () => {
     await ready()

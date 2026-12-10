@@ -8,7 +8,7 @@ import SocPostCard from './SocPostCard'
 import SocNotificationsPanel from './SocNotificationsPanel'
 import SocTonightRow, { formatListingWhen } from './SocTonightRow'
 import SocSafetyCard from './SocSafetyCard'
-import SocEventCard from './SocEventCard'
+import SocEventCard, { placeLabel } from './SocEventCard'
 import SocNightPage from './SocNightPage'
 import SocListingPage from './SocListingPage'
 import SocAppealsPanel from './SocAppealsPanel'
@@ -576,6 +576,10 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
     } catch {
       // keep the filtered feed
     }
+    // A block hides nights the blocked member hosts (the server's
+    // _can_view_event binds blocks with the host); re-read them so the
+    // screen matches without a refresh.
+    loadNights()
   }
 
   const myGroups = groups.filter((g) => g.viewerMembershipStatus === 'active')
@@ -751,7 +755,14 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
                   <div>
                     <p className="soc-group-row__name">{m.displayName}</p>
                     <p className="soc-group-row__meta">
-                      {fill(s.memberFollowers, { count: m.followerCount })}
+                      {[
+                        m.homeMetro
+                          ? fill(s.shellMetroLine, { metro: placeLabel(m.homeMetro) })
+                          : '',
+                        fill(s.memberFollowers, { count: m.followerCount }),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </p>
                     {m.bio ? (
                       <p className="soc-group-row__desc">{m.bio}</p>
