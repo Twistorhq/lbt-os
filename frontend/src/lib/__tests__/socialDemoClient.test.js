@@ -33,6 +33,7 @@ const EXPECTED_METHODS = [
   'fetchListings',
   'fetchMyProfile',
   'updateMyAvatar',
+  'removeMyAvatar',
   'fetchNotifications',
   'fetchProfile',
   'fetchLocalMembers',

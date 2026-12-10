@@ -37,7 +37,7 @@ describe('profile pictures (TW-1829)', () => {
         author_id: AA_ID,
         group_id: null,
         post_type: 'profile_picture',
-        body: '',
+        body: 'New profile picture',
         media_refs: ['https://example.invalid/avatars/alex-new.jpg'],
         visibility: 'metro',
         audience_scope: 'group',
@@ -63,6 +63,10 @@ describe('profile pictures (TW-1829)', () => {
     expect(el.textContent).toContain(
       'Alex Rivera updated their profile picture',
     )
+    // The backend's fixed announcement body ("New profile
+    // picture", TW-1829 §3) is not printed a second time: the
+    // card's own line already carries that news.
+    expect(el.textContent).not.toContain('New profile picture')
     const big = el.querySelector('.soc-card__profile-pic-img')
     expect(big).not.toBeNull()
     expect(big.getAttribute('src')).toBe(
@@ -144,6 +148,40 @@ describe('profile pictures (TW-1829)', () => {
     const big = firstCard.querySelector('.soc-card__profile-pic-img')
     expect(big).not.toBeNull()
     expect(big.getAttribute('src')).toContain('jordan-new.png')
+
+    // Saving the identical picture again dedupes (the backend
+    // answers avatar_changed false): the editor says so and no
+    // second announcement lands.
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Change profile picture' }),
+    )
+    const inputAgain = view.container.querySelector(
+      '.soc-avatar-editor input[type="file"]',
+    )
+    fireEvent.change(inputAgain, { target: { files: [file] } })
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Save picture' }),
+    )
+    expect(
+      await screen.findByText('That is already your profile picture.'),
+    ).toBeInTheDocument()
+    expect(
+      view.container.querySelectorAll('.soc-card__profile-pic-line'),
+    ).toHaveLength(1)
+
+    // Removing the picture clears it everywhere and posts nothing.
+    fireEvent.click(screen.getByRole('button', { name: 'Remove picture' }))
+    expect(
+      await screen.findByText('Profile picture removed.'),
+    ).toBeInTheDocument()
+    await waitFor(() => {
+      expect(
+        view.container.querySelector('.soc-member-card__avatar img'),
+      ).toBeNull()
+    })
+    expect(
+      view.container.querySelectorAll('.soc-card__profile-pic-line'),
+    ).toHaveLength(1)
   })
 
   it('a save against a backend without the route says not live, never saved', async () => {

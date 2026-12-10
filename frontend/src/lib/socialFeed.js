@@ -47,6 +47,15 @@ export const POST_FORMATS = ['quick', 'update', 'video']
 /** A quick post is a short post: at or under this many characters. */
 export const QUICK_MAX_CHARS = 280
 
+/**
+ * The fixed body the backend writes on a profile-picture
+ * announcement post (TW-1829 §3). The announcement card's own
+ * line ("{name} updated their profile picture") carries the same
+ * news, so the card does not print the boilerplate a second time;
+ * any other body a future version writes renders as written.
+ */
+export const PROFILE_PIC_ANNOUNCEMENT_BODY = 'New profile picture'
+
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

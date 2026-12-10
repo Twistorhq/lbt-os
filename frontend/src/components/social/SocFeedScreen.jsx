@@ -218,12 +218,17 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
     }
   }
 
-  async function handleAvatarSaved(profile) {
-    // The picture the member just saved is their face everywhere:
-    // the member card, the top bar, and every byline resolve
-    // through `me` and the profiles map, so both move here. The
-    // feed reloads behind the save because the server created
-    // the profile-picture announcement post at the top of it.
+  async function handleAvatarSaved(result) {
+    // The editor hands back the avatar call's typed result
+    // (TW-1829 §3): the member's profile plus whether the picture
+    // actually changed. The picture is their face everywhere: the
+    // member card, the top bar, and every byline resolve through
+    // `me` and the profiles map, so both move here. The feed
+    // reloads only on a real change, which is exactly when the
+    // server created the announcement post at the top of it; an
+    // identical-bytes save posts nothing and reloads nothing.
+    const profile = result && result.profile
+    if (!profile) return
     setMe((prev) =>
       prev
         ? {
@@ -236,6 +241,7 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
         : prev,
     )
     setProfiles((prev) => ({ ...prev, [profile.userId]: profile }))
+    if (!result.avatarChanged) return
     try {
       await loadFeed(groupFilter)
     } catch {
