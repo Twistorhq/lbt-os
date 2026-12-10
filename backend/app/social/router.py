@@ -947,6 +947,18 @@ def create_appeal(
     return _call(service.create_appeal, db, UUID(claims["sub"]), payload)
 
 
+@router.get("/me/moderation")
+@limiter.limit("120/minute")
+def get_my_moderation(
+    request: Request,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    # TW-1828 finish: the member's own appeal screen read. Subject-safe
+    # projections and appeal positions only; never staff internals.
+    return _call(service.my_moderation, db, UUID(claims["sub"]))
+
+
 @router.get("/safety/appeals")
 @limiter.limit("300/minute")
 def list_appeals(

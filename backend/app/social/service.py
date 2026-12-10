@@ -5536,6 +5536,47 @@ def _appeal_or_404(db, appeal_id) -> dict:
     return appeal
 
 
+def _appeal_position(existing_appeals: list[dict], now: datetime) -> dict:
+    """Where a target stands for a new appeal (TW-945 item 2): one
+    pending appeal blocks another; a decided appeal may be re-filed
+    at most once (APPEAL_MAX_PER_TARGET in total) and only after
+    APPEAL_REFILE_COOLDOWN from the most recent decision. States:
+    pending, limit_reached, cooldown (with next_eligible_at), eligible.
+    Whether the target itself is still appealable (active sanction,
+    unlifted ban) is the caller's check."""
+    decided = [
+        a for a in existing_appeals if a.get("status") in safety.DECIDED_APPEAL_STATUSES
+    ]
+    base = {
+        "appeals_decided": len(decided),
+        "appeals_max": safety.APPEAL_MAX_PER_TARGET,
+        "decided_at": None,
+        "next_eligible_at": None,
+    }
+    if any(a.get("status") in ("submitted", "under_review") for a in existing_appeals):
+        return {**base, "state": "pending"}
+    if len(decided) >= safety.APPEAL_MAX_PER_TARGET:
+        return {**base, "state": "limit_reached"}
+    if decided:
+        decided_times = [
+            ts
+            for a in decided
+            if (ts := _parse_ts(a.get("decided_at")) or _parse_ts(a.get("created_at")))
+            is not None
+        ]
+        decided_at = max(decided_times, default=None)
+        if decided_at is not None:
+            refiling_at = decided_at + safety.APPEAL_REFILE_COOLDOWN
+            if now < refiling_at:
+                return {
+                    **base,
+                    "state": "cooldown",
+                    "decided_at": decided_at,
+                    "next_eligible_at": refiling_at,
+                }
+    return {**base, "state": "eligible"}
+
+
 def create_appeal(
     db, appellant_id: UUID, payload: models.AppealCreate, *, now=None
 ) -> dict:
@@ -5567,37 +5608,25 @@ def create_appeal(
         anchor = target.get("identity_anchor_hash")
     now = _resolve_now(now)
     existing_appeals = _fetch(db, "rsn_appeals", target_id=str(payload.target_id))
-    for existing in existing_appeals:
-        if existing.get("status") in ("submitted", "under_review"):
-            raise ConflictError("an appeal is already pending for this target")
-    # TW-945 item 2: re-file limit + cooldown. A decided appeal may
-    # be re-filed at most once (APPEAL_MAX_PER_TARGET total appeals
-    # per target), and only after APPEAL_REFILE_COOLDOWN has run
-    # from the most recent decision.
-    decided = [
-        a for a in existing_appeals if a.get("status") in safety.DECIDED_APPEAL_STATUSES
-    ]
-    if len(decided) >= safety.APPEAL_MAX_PER_TARGET:
+    # TW-945 item 2 (re-file limit + cooldown), enforced through the
+    # same helper the member's own moderation read uses (TW-1828
+    # finish), so the appeal screen and this refusal cannot disagree.
+    position = _appeal_position(existing_appeals, now)
+    if position["state"] == "pending":
+        raise ConflictError("an appeal is already pending for this target")
+    if position["state"] == "limit_reached":
         raise ConflictError(
             "appeal limit reached for this target: a target may be "
             f"appealed at most {safety.APPEAL_MAX_PER_TARGET} times"
         )
-    if decided:
-        decided_times = [
-            ts
-            for a in decided
-            if (ts := _parse_ts(a.get("decided_at")) or _parse_ts(a.get("created_at")))
-            is not None
-        ]
-        decided_at = max(decided_times, default=None)
-        if decided_at is not None:
-            refiling_at = decided_at + safety.APPEAL_REFILE_COOLDOWN
-            if now < refiling_at:
-                raise ConflictError(
-                    "appeal re-file cooldown: this target was decided on "
-                    f"{decided_at.date().isoformat()} and may be appealed "
-                    f"again on or after {refiling_at.date().isoformat()}"
-                )
+    if position["state"] == "cooldown":
+        decided_at = position["decided_at"]
+        refiling_at = position["next_eligible_at"]
+        raise ConflictError(
+            "appeal re-file cooldown: this target was decided on "
+            f"{decided_at.date().isoformat()} and may be appealed "
+            f"again on or after {refiling_at.date().isoformat()}"
+        )
     sla = safety.appeal_sla(now)
     row = _insert(
         db,
@@ -5630,6 +5659,92 @@ def create_appeal(
         now=now,
     )
     return _appeal_out(row)
+
+
+# ---------------------------------------------------------------------------
+# The member's own moderation read (TW-1828 finish): the appeal screen.
+#
+# A member sees the moderation actions that bind them (their own
+# sanctions; bans on their identity anchor) in the SUBJECT-SAFE
+# projections only (_sanction_out_subject / _ban_out_subject: never
+# the staff note, never issued_by, never the anchor), each with its
+# appeal position from _appeal_position (the rule create_appeal
+# enforces) and the member's own appeals on it in a member-safe shape
+# (status and dates; never the assignee, the decider, or the staff
+# outcome note). Never the reporter, never the report text.
+#
+# Like create_appeal, this read deliberately does NOT require voice
+# or refuse banned members: the people who most need to appeal are
+# exactly the ones a sanction or ban has silenced. Each read is
+# audited, as the disclosure read is.
+# ---------------------------------------------------------------------------
+
+
+def _appeal_out_member(row: dict) -> dict:
+    return {
+        "id": row["id"],
+        "status": row["status"],
+        "statement": row["statement"],
+        "created_at": _iso(row.get("created_at")),
+        "ack_at": _iso(row.get("ack_at")),
+        "sla_due_at": _iso(row.get("sla_due_at")),
+        "decided_at": _iso(row.get("decided_at")),
+    }
+
+
+def _position_out(position: dict, appealable: bool) -> dict:
+    state = position["state"] if appealable else "not_appealable"
+    return {
+        "state": state,
+        "can_file": state == "eligible",
+        "appeals_decided": position["appeals_decided"],
+        "appeals_max": position["appeals_max"],
+        "next_eligible_at": (
+            position["next_eligible_at"].isoformat()
+            if state == "cooldown" and position["next_eligible_at"]
+            else None
+        ),
+    }
+
+
+def my_moderation(db, user_id: UUID, *, now=None) -> dict:
+    ctx = get_member_context(db, user_id, now=now)
+    now = _resolve_now(now)
+    groups = {g["id"]: g for g in _fetch(db, "rsn_groups")}
+    actions: list[dict] = []
+
+    def _with_appeals(kind: str, row: dict, projection: dict, appealable: bool):
+        appeals = _fetch(db, "rsn_appeals", target_id=str(row["id"]))
+        mine = [a for a in appeals if a.get("appellant_user_id") == ctx.user_id]
+        mine.sort(key=lambda a: str(a.get("created_at") or ""))
+        group = groups.get(str(row.get("group_id"))) if row.get("group_id") else None
+        actions.append(
+            {
+                "target_type": kind,
+                **projection,
+                "group_name": group["name"] if group else None,
+                "appeal": _position_out(_appeal_position(appeals, now), appealable),
+                "my_appeals": [_appeal_out_member(a) for a in mine],
+            }
+        )
+
+    for row in _fetch(db, "rsn_sanctions", user_id=ctx.user_id):
+        expires = _parse_ts(row.get("expires_at"))
+        live = row.get("status") == "active" and (expires is None or expires > now)
+        _with_appeals("sanction", row, _sanction_out_subject(row), live)
+    if ctx.anchor_hash:
+        for row in _fetch(db, "rsn_bans", identity_anchor_hash=ctx.anchor_hash):
+            _with_appeals(
+                "ban", row, _ban_out_subject(row), row.get("lifted_at") is None
+            )
+    actions.sort(
+        key=lambda a: str(a.get("created_at") or a.get("issued_at") or ""),
+        reverse=True,
+    )
+    _audit(
+        db, ctx.user_id, "moderation.self_viewed", f"member:{ctx.user_id}", "", now=now
+    )
+    return {"actions": actions}
 
 
 def list_appeals(
