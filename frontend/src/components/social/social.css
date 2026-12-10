@@ -575,6 +575,110 @@
   font-weight: 700;
 }
 
+/* ------------------------------------------------------------------ */
+/* TW-1829 profile pictures                                            */
+/*                                                                     */
+/* One avatar component (SocAvatar) renders in every slot: the slot    */
+/* class sizes it, the picture fills it round, and a member without    */
+/* a picture keeps the initials mark the slot always carried. The      */
+/* announcement card shows the new picture large, the Twitter shape.   */
+/* ------------------------------------------------------------------ */
+
+.soc-avatar {
+  overflow: hidden;
+}
+
+.soc-avatar__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.soc-topbar__avatar {
+  padding: 0;
+  overflow: hidden;
+}
+
+.soc-topbar__avatar-face {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+
+.soc-group-row__avatar {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--soc-chip-bg);
+  color: var(--soc-accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+}
+
+.soc-avatar-editor {
+  margin-top: 10px;
+}
+
+.soc-avatar-editor__preview {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.soc-avatar-editor__crop {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  overflow: hidden;
+  flex: none;
+  background: var(--soc-chip-bg);
+}
+
+.soc-avatar-editor__crop img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.soc-avatar-editor__label {
+  margin: 0;
+  color: var(--soc-ink-dim);
+  font-size: var(--soc-text-caption);
+}
+
+.soc-avatar-editor__actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.soc-avatar-editor__note {
+  margin: 8px 0 0;
+  font-size: var(--soc-text-caption);
+  color: var(--soc-ink-dim);
+}
+
+.soc-card__profile-pic-line {
+  margin: 0 0 10px;
+  font-weight: 600;
+}
+
+.soc-card__profile-pic-img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: var(--soc-radius-card);
+  display: block;
+}
+
 .soc-card__who {
   min-width: 0;
 }

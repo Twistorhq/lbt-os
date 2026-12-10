@@ -1,6 +1,9 @@
 import { useState } from 'react'
+import SocAvatar, { initialsOf } from './SocAvatar'
 import { fill, getStrings } from './strings'
 import './social.css'
+
+export { initialsOf }
 
 /**
  * SocShell (TW-1826): the Twistor Social desktop shell.
@@ -102,16 +105,6 @@ const ICONS = {
   ),
 }
 
-export function initialsOf(name) {
-  if (!name) return 'S'
-  return name
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((w) => w[0])
-    .join('')
-    .toUpperCase()
-}
-
 export default function SocShell({
   locale = 'en',
   me = null,
@@ -119,6 +112,7 @@ export default function SocShell({
   notifOpen = false,
   onToggleNotifs,
   overlay = null,
+  accountMenuExtra = null,
   leftRail = null,
   rightRail = null,
   children,
@@ -209,7 +203,11 @@ export default function SocShell({
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen((v) => !v)}
             >
-              {initialsOf(me ? me.displayName : null)}
+              <SocAvatar
+                name={me ? me.displayName : ''}
+                avatarRef={me ? me.avatarRef : null}
+                className="soc-topbar__avatar-face"
+              />
             </button>
             {menuOpen ? (
               <div className="soc-topbar__menu">
@@ -232,6 +230,7 @@ export default function SocShell({
                 <a href="/social/video" onClick={() => setMenuOpen(false)}>
                   {s.videoTitle}
                 </a>
+                {accountMenuExtra}
               </div>
             ) : null}
           </div>

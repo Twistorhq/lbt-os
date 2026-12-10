@@ -62,6 +62,7 @@ export const FOLLOWS_PATH = '/social/follows'
 export const MY_PROFILE_PATH = '/social/profiles/me'
 export const NOTIFICATIONS_PATH = '/social/notifications'
 export const MEDIA_PATH = '/social/media'
+export const AVATAR_PATH = '/social/profiles/me/avatar'
 export const DEMO_MEMBERS_PATH = '/social/demo/members'
 export const DEMO_BASE_URL = '/api/v1'
 export const DEMO_MEMBER_HEADER = 'X-Demo-Member'
@@ -174,6 +175,34 @@ export async function fetchMyProfile(client = api) {
   return {
     userId: typeof data.user_id === 'string' ? data.user_id : '',
     displayName: typeof data.display_name === 'string' ? data.display_name : '',
+    bio: typeof data.bio === 'string' ? data.bio : null,
+    avatarRef: typeof data.avatar_ref === 'string' ? data.avatar_ref : null,
+    homeMetro: typeof data.home_metro === 'string' ? data.home_metro : null,
+  }
+}
+
+/**
+ * Save the member's profile picture (TW-1829, proposed contract
+ * documented on the ticket for Dre's backend round): PUT
+ * /social/profiles/me/avatar with { avatar_ref }, the ref minted
+ * by POST /social/media. On success the server has set the
+ * profile's avatar_ref AND created the announcement post
+ * (post_type 'profile_picture'); the response is the member's own
+ * profile in the public profile shape. Same typed-result shape as
+ * the profile read: { status: 'ready', profile } when it lands,
+ * { status: 'not-live', profile: null } while the route is not on
+ * the backend (404), so the editor says profile pictures are not
+ * live yet instead of faking a save. Other failures throw.
+ */
+export async function updateMyAvatar(client = api, avatarRef) {
+  try {
+    const response = await client.put(AVATAR_PATH, { avatar_ref: avatarRef })
+    const profile = normalizeProfile(response.data)
+    if (!profile) throw offContract('avatar save')
+    return { status: 'ready', profile }
+  } catch (err) {
+    if (isNotFound(err)) return { status: 'not-live', profile: null }
+    throw err
   }
 }
 
@@ -331,6 +360,7 @@ export const liveFeedClient = {
   joinGroup: (groupId) => joinGroup(api, groupId),
   fetchListings: () => fetchListings(api),
   fetchMyProfile: () => fetchMyProfile(api),
+  updateMyAvatar: (avatarRef) => updateMyAvatar(api, avatarRef),
   fetchNotifications: () => fetchNotifications(api),
   fetchProfile: (userId) => fetchProfile(api, userId),
   fetchLocalMembers: () => fetchLocalMembers(api),
@@ -412,6 +442,7 @@ export function createDemoFeedClient(memberId = null, httpClient = null) {
     joinGroup: (groupId) => joinGroup(client, groupId),
     fetchListings: () => fetchListings(client),
     fetchMyProfile: () => fetchMyProfile(client),
+    updateMyAvatar: (avatarRef) => updateMyAvatar(client, avatarRef),
     fetchNotifications: () => fetchNotifications(client),
     fetchProfile: (userId) => fetchProfile(client, userId),
     fetchLocalMembers: () => fetchLocalMembers(client),
@@ -651,6 +682,38 @@ export function createFixtureFeedClient(
       return {
         userId: memberId,
         displayName: me ? me.display_name : '',
+        bio: me ? me.bio : null,
+        avatarRef: me ? me.avatar_ref : null,
+        homeMetro: me ? me.home_metro : null,
+      }
+    },
+    async updateMyAvatar(avatarRef) {
+      // The fixture backend stands in for Dre's route with the
+      // documented side effects (TW-1829): the profile's
+      // avatar_ref moves and the announcement post is created at
+      // the top of the feed, post_type 'profile_picture', the new
+      // picture as its only media ref.
+      const me = backend.members[memberId]
+      if (!me) return { status: 'not-live', profile: null }
+      me.avatar_ref = avatarRef
+      const announcement = {
+        id: nextId('post'),
+        author_id: memberId,
+        group_id: null,
+        post_type: 'profile_picture',
+        body: '',
+        media_refs: [avatarRef],
+        visibility: 'metro',
+        audience_scope: 'group',
+        created_at: now(),
+        reaction_counts: { like: 0, congrats: 0, celebrate: 0 },
+        viewer_reactions: [],
+        comment_count: 0,
+      }
+      backend.posts = [announcement, ...backend.posts]
+      return {
+        status: 'ready',
+        profile: normalizeProfile(profileOut(me)),
       }
     },
     async fetchNotifications() {

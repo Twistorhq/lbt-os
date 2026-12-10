@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import SocAvatar from './SocAvatar'
 import { fill, getStrings } from './strings'
 import { isImageRef, isVideoRef } from '../../lib/socialFeed'
 import './social.css'
@@ -119,6 +120,16 @@ export default function SocPostCard({
   const authorLabel = isMine
     ? me.displayName || s.authorYou
     : authorProfile?.displayName || post.authorName || s.authorMember
+  const authorAvatarRef = isMine
+    ? me.avatarRef
+    : authorProfile?.avatarRef || null
+  // TW-1829: the profile-picture announcement. The server creates
+  // the post when a member saves a new picture; the card renders
+  // it the Twitter way — the announcement line and the new
+  // picture large — with the standard action row below.
+  const isProfilePic = post.postType === 'profile_picture' && !post.repostOf
+  const profilePicRef =
+    post.mediaRefs.find(isImageRef) || authorAvatarRef || post.mediaRefs[0] || null
 
   const carried = post.repostOf || post
   const carriedAuthorProfile = profiles ? profiles[carried.authorId] : null
@@ -281,9 +292,11 @@ export default function SocPostCard({
       ) : null}
 
       <header className="soc-card__head">
-        <div className="soc-card__avatar" aria-hidden="true">
-          {(authorLabel || '?').trim().charAt(0).toUpperCase()}
-        </div>
+        <SocAvatar
+          name={authorLabel}
+          avatarRef={authorAvatarRef}
+          className="soc-card__avatar"
+        />
         <div className="soc-card__who">
           <p className="soc-card__author">{authorLabel}</p>
           <p className="soc-card__meta">
@@ -317,6 +330,21 @@ export default function SocPostCard({
           <p className="soc-card__embed-author">{carriedAuthorLabel}</p>
           <p className="soc-card__body">{carried.body}</p>
           <PostMedia post={carried} />
+        </div>
+      ) : isProfilePic ? (
+        <div className="soc-card__profile-pic">
+          <p className="soc-card__profile-pic-line">
+            {fill(s.profilePicUpdated, { name: authorLabel })}
+          </p>
+          {post.body ? <p className="soc-card__body">{post.body}</p> : null}
+          {profilePicRef ? (
+            <img
+              className="soc-card__profile-pic-img"
+              src={profilePicRef}
+              alt=""
+              loading="lazy"
+            />
+          ) : null}
         </div>
       ) : (
         <>

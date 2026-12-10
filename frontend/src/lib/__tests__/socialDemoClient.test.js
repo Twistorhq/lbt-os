@@ -32,6 +32,7 @@ const EXPECTED_METHODS = [
   'joinGroup',
   'fetchListings',
   'fetchMyProfile',
+  'updateMyAvatar',
   'fetchNotifications',
   'fetchProfile',
   'fetchLocalMembers',
