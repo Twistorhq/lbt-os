@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import SocScreen from './SocScreen'
-import SocShell, { initialsOf } from './SocShell'
+import SocShell from './SocShell'
+import SocAvatar from './SocAvatar'
+import SocAvatarEditor from './SocAvatarEditor'
 import SocComposer from './SocComposer'
 import SocPostCard from './SocPostCard'
 import SocNotificationsPanel from './SocNotificationsPanel'
@@ -234,6 +236,37 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
     }
   }
 
+  async function handleAvatarSaved(result) {
+    // The editor hands back the avatar call's typed result
+    // (TW-1829 §3): the member's profile plus whether the picture
+    // actually changed. The picture is their face everywhere: the
+    // member card, the top bar, and every byline resolve through
+    // `me` and the profiles map, so both move here. The feed
+    // reloads only on a real change, which is exactly when the
+    // server created the announcement post at the top of it; an
+    // identical-bytes save posts nothing and reloads nothing.
+    const profile = result && result.profile
+    if (!profile) return
+    setMe((prev) =>
+      prev
+        ? {
+            ...prev,
+            displayName: profile.displayName || prev.displayName,
+            bio: profile.bio ?? prev.bio,
+            avatarRef: profile.avatarRef,
+            homeMetro: profile.homeMetro ?? prev.homeMetro,
+          }
+        : prev,
+    )
+    setProfiles((prev) => ({ ...prev, [profile.userId]: profile }))
+    if (!result.avatarChanged) return
+    try {
+      await loadFeed(groupFilter)
+    } catch {
+      // Keep the current feed on a reload failure.
+    }
+  }
+
   async function handleRailFollow(member) {
     const following = member.viewerFollowing === true
     setRailNote(null)
@@ -314,9 +347,11 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
       <>
         {me ? (
           <section className="soc-member-card" aria-label={me.displayName}>
-            <span className="soc-member-card__avatar" aria-hidden="true">
-              {initialsOf(me.displayName)}
-            </span>
+            <SocAvatar
+              name={me.displayName}
+              avatarRef={me.avatarRef}
+              className="soc-member-card__avatar"
+            />
             <p className="soc-member-card__name">{me.displayName}</p>
             {(() => {
               const meta = [
@@ -338,6 +373,12 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
               ) : null
             })()}
             {me.bio ? <p className="soc-member-card__bio">{me.bio}</p> : null}
+            <SocAvatarEditor
+              locale={locale}
+              me={me}
+              client={client}
+              onAvatarSaved={handleAvatarSaved}
+            />
           </section>
         ) : null}
 
@@ -456,6 +497,11 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
             <ul className="soc-feed__groups">
               {membersState.members.map((m) => (
                 <li key={m.userId} className="soc-group-row">
+                  <SocAvatar
+                    name={m.displayName}
+                    avatarRef={m.avatarRef}
+                    className="soc-group-row__avatar"
+                  />
                   <div>
                     <p className="soc-group-row__name">{m.displayName}</p>
                     <p className="soc-group-row__meta">
@@ -538,6 +584,16 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
         unreadCount={unreadCount}
         notifOpen={notifOpen}
         onToggleNotifs={() => setNotifOpen((v) => !v)}
+        accountMenuExtra={
+          me ? (
+            <SocAvatarEditor
+              locale={locale}
+              me={me}
+              client={client}
+              onAvatarSaved={handleAvatarSaved}
+            />
+          ) : null
+        }
         overlay={
           notifOpen ? (
             <SocNotificationsPanel
