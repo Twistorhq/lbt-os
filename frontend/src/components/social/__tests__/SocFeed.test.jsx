@@ -15,7 +15,11 @@ import {
   createFixtureFeedClient,
   fetchNotifications,
 } from '../../../lib/socialFeedClient'
-import { normalizeFeed, normalizePost } from '../../../lib/socialFeed'
+import {
+  feedEntryKey,
+  normalizeFeed,
+  normalizePost,
+} from '../../../lib/socialFeed'
 
 function renderFeed(client = createFixtureFeedClient()) {
   return render(<SocFeedScreen client={client} />)
@@ -242,5 +246,132 @@ describe('SocFeedScreen (TW-1823)', () => {
     expect(normalizePost({ id: 'p1' })).toBeNull()
     expect(normalizeFeed('not-a-list')).toBeNull()
     expect(normalizeFeed([{ id: 'p1', body: 'ok' }, { nope: true }])).toHaveLength(1)
+  })
+})
+
+describe('SocFeedScreen fan-out entries (TW-1827)', () => {
+  // The live backend's repost fan-out (TW-1824) serves the root
+  // post annotated with reposted_by_id: an original and a repost
+  // of it can share one feed under the SAME post id. Keyed by id
+  // alone the two cards collided (duplicate React key), and the
+  // fan-out entry rendered no chain line. Both are pinned here
+  // against the live wire shape, not the fixture repost shape.
+  const rawOriginal = {
+    id: 'post-root-1',
+    author_id: 'member-alex',
+    author_name: 'Alex Rivera',
+    group_id: null,
+    post_type: 'update',
+    body: 'Sunrise patrol at the Highland bridge, all are welcome',
+    media_refs: [],
+    visibility: 'metro',
+    created_at: '2026-12-09T18:00:00Z',
+    reaction_counts: { like: 2, congrats: 0, celebrate: 0 },
+    viewer_reactions: [],
+    comment_count: 0,
+    repost_count: 1,
+    viewer_reposted: false,
+  }
+  const rawFanout = {
+    ...rawOriginal,
+    reposted_by_id: 'member-priya',
+    reposted_by_name: 'Priya Nair',
+  }
+
+  it('renders an original and its fan-out repost as two entries, chain on the repost only', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const fanoutClient = {
+        ...createFixtureFeedClient(),
+        fetchFeed: async () =>
+          [rawFanout, rawOriginal].map(normalizePost).filter(Boolean),
+      }
+      renderFeed(fanoutClient)
+      const bodies = await screen.findAllByText(
+        /Sunrise patrol at the Highland bridge/,
+      )
+      expect(bodies).toHaveLength(2)
+      const cards = document.querySelectorAll('[data-post-id="post-root-1"]')
+      expect(cards).toHaveLength(2)
+      const chained = [...cards].filter((c) =>
+        within(c).queryByText('Priya Nair reposted'),
+      )
+      expect(chained).toHaveLength(1)
+      const keyWarnings = errSpy.mock.calls.filter((args) =>
+        args.some((a) => typeof a === 'string' && a.includes('same key')),
+      )
+      expect(keyWarnings).toHaveLength(0)
+    } finally {
+      errSpy.mockRestore()
+    }
+  })
+
+  it('an update issued from the fan-out card never stamps its chain onto the original (Rosa TW-1827 HOLD)', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const fanoutClient = {
+        ...createFixtureFeedClient(),
+        fetchFeed: async () =>
+          [rawFanout, rawOriginal].map(normalizePost).filter(Boolean),
+        createComment: async (postId, body) => ({
+          id: 'comment-new-1',
+          postId,
+          authorId: 'member-jordan',
+          body,
+          status: 'published',
+          createdAt: '2026-12-09T19:00:00Z',
+        }),
+      }
+      renderFeed(fanoutClient)
+      await screen.findAllByText(/Sunrise patrol at the Highland bridge/)
+      const cards = () =>
+        document.querySelectorAll('[data-post-id="post-root-1"]')
+      expect(cards()).toHaveLength(2)
+      const fanoutCard = [...cards()].find((c) =>
+        within(c).queryByText('Priya Nair reposted'),
+      )
+      expect(fanoutCard).toBeTruthy()
+
+      // Comment from the fan-out card: SocPostCard spreads that
+      // card's own post (annotation included) into the update
+      // payload handlePostUpdated receives.
+      fireEvent.click(
+        within(fanoutCard).getByRole('button', { name: /Comment/ }),
+      )
+      const input = await within(fanoutCard).findByPlaceholderText(
+        'Add a comment...',
+      )
+      fireEvent.change(input, { target: { value: 'See you at the bridge.' } })
+      fireEvent.click(within(fanoutCard).getByRole('button', { name: 'Reply' }))
+      expect(
+        await within(fanoutCard).findByText('See you at the bridge.'),
+      ).toBeInTheDocument()
+
+      // Both entries survive with the count moved on both, and the
+      // chain line is still on exactly one of them: the original
+      // did not inherit the reposter, so the keys never collided.
+      expect(cards()).toHaveLength(2)
+      const chained = [...cards()].filter((c) =>
+        within(c).queryByText('Priya Nair reposted'),
+      )
+      expect(chained).toHaveLength(1)
+      for (const c of cards()) {
+        expect(within(c).getByText('Comments 1')).toBeInTheDocument()
+      }
+      const keyWarnings = errSpy.mock.calls.filter((args) =>
+        args.some((a) => typeof a === 'string' && a.includes('same key')),
+      )
+      expect(keyWarnings).toHaveLength(0)
+    } finally {
+      errSpy.mockRestore()
+    }
+  })
+
+  it('feedEntryKey separates a fan-out entry from its original', () => {
+    const original = normalizePost(rawOriginal)
+    const fanout = normalizePost(rawFanout)
+    expect(feedEntryKey(original)).toBe('post-root-1')
+    expect(feedEntryKey(fanout)).toBe('post-root-1::reposted::member-priya')
+    expect(feedEntryKey(null)).toBe('')
   })
 })

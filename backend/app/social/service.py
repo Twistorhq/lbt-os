@@ -3379,8 +3379,8 @@ def create_post(db, user_id: UUID, payload: models.PostCreate, *, now=None) -> d
     _require_voice(ctx)
     if payload.post_type != "update":
         raise ForbiddenError(
-            "celebrations and recaps are system-generated from loop "
-            "records; members post updates"
+            "celebrations, recaps, and profile picture posts are "
+            "system-generated; members post updates"
         )
     group = None
     if payload.group_id is not None:
@@ -4150,11 +4150,13 @@ def undo_repost(db, user_id: UUID, post_id: UUID, *, now=None) -> dict:
 # ---------------------------------------------------------------------------
 # Media uploads (TW-1823; video added TW-1828).
 #
-# TW-1828: the Video format posts a clip, so the endpoint also
-# accepts short video (mp4, mov, webm) under its own cap, checked
-# the same three ways (extension, declared type, container
-# signature). The bucket limits that match live in
-# migration_social_v8.sql (UNAPPLIED; awaiting the founder's word).
+# TW-1828: the Video format posts a clip, so the POST /media upload
+# also accepts short video (mp4, mov, webm) under its own cap, checked
+# the same three ways (extension, declared type, container signature).
+# Profile pictures (TW-1829) stay images only: they validate through
+# _validate_social_image, never the video path. The bucket limits that
+# match live in migration_social_v9.sql (UNAPPLIED; awaiting the
+# founder's word).
 #
 # Post media arrives as media_refs on PostCreate; this is the
 # endpoint that mints them. One image per call, stored through
@@ -4171,7 +4173,7 @@ def undo_repost(db, user_id: UUID, post_id: UUID, *, now=None) -> dict:
 SOCIAL_MEDIA_BUCKET = "social-media"
 SOCIAL_MEDIA_MAX_BYTES = 10 * 1024 * 1024
 SOCIAL_VIDEO_MAX_BYTES = 50 * 1024 * 1024
-# The router reads at most this many bytes: one byte over the
+# The /media route reads at most this many bytes: one byte over the
 # largest cap, so oversize is always the service's own refusal.
 SOCIAL_UPLOAD_READ_CAP = max(SOCIAL_MEDIA_MAX_BYTES, SOCIAL_VIDEO_MAX_BYTES) + 1
 _SOCIAL_IMAGE_TYPES = {
@@ -4212,44 +4214,70 @@ def _check_image_signature(ext: str, file_bytes: bytes) -> bool:
     return False
 
 
-def upload_social_media(
-    db,
-    user_id: UUID,
-    *,
-    filename: str,
-    file_bytes: bytes,
-    content_type: str,
-    public_base_url: str,
-    now=None,
-) -> dict:
-    ctx = get_member_context(db, user_id)
-    _require_voice(ctx)
+def _validate_social_image(
+    filename: str, file_bytes: bytes, content_type: str
+) -> tuple[str, str]:
+    """The media pipeline's byte posture (TW-1823), shared by the
+    post-media upload and the profile-picture set (TW-1829):
+    non-empty, under the social limit, extension and declared type
+    in agreement, magic signature true. Returns (extension,
+    content type) for the storage step. Raises ValidationError on
+    any refusal; nothing is stored before this passes."""
     if not file_bytes:
         raise ValidationError("file is empty")
+    if len(file_bytes) > SOCIAL_MEDIA_MAX_BYTES:
+        raise ValidationError("image exceeds the 10 MB limit")
     safe_name = (filename or "image").replace("\\", "/").rsplit("/", 1)[-1]
     ext = safe_name.rsplit(".", 1)[-1].lower() if "." in safe_name else ""
-    is_video = ext in _SOCIAL_VIDEO_TYPES
-    expected_type = (
-        _SOCIAL_VIDEO_TYPES.get(ext) if is_video else _SOCIAL_IMAGE_TYPES.get(ext)
-    )
+    expected_type = _SOCIAL_IMAGE_TYPES.get(ext)
     if expected_type is None:
-        raise ValidationError("unsupported media type")
-    if is_video and len(file_bytes) > SOCIAL_VIDEO_MAX_BYTES:
-        raise ValidationError("video exceeds the 50 MB limit")
-    if not is_video and len(file_bytes) > SOCIAL_MEDIA_MAX_BYTES:
-        raise ValidationError("image exceeds the 10 MB limit")
+        raise ValidationError("unsupported image type")
     declared = (content_type or "").split(";")[0].strip().lower()
     if declared != expected_type:
         raise ValidationError("file extension does not match its content type")
-    signature_ok = (
-        _check_video_signature(ext, file_bytes)
-        if is_video
-        else _check_image_signature(ext, file_bytes)
-    )
-    if not signature_ok:
-        raise ValidationError(
-            "video signature is invalid" if is_video else "image signature is invalid"
-        )
+    if not _check_image_signature(ext, file_bytes):
+        raise ValidationError("image signature is invalid")
+    return ext, expected_type
+
+
+def _validate_social_media(
+    filename: str, file_bytes: bytes, content_type: str
+) -> tuple[str, str]:
+    """Post media (TW-1828): a video extension takes the video
+    checks under the video cap; anything else is an image and goes
+    through _validate_social_image unchanged."""
+    safe_name = (filename or "image").replace("\\", "/").rsplit("/", 1)[-1]
+    ext = safe_name.rsplit(".", 1)[-1].lower() if "." in safe_name else ""
+    expected_type = _SOCIAL_VIDEO_TYPES.get(ext)
+    if expected_type is None:
+        return _validate_social_image(filename, file_bytes, content_type)
+    if not file_bytes:
+        raise ValidationError("file is empty")
+    if len(file_bytes) > SOCIAL_VIDEO_MAX_BYTES:
+        raise ValidationError("video exceeds the 50 MB limit")
+    declared = (content_type or "").split(";")[0].strip().lower()
+    if declared != expected_type:
+        raise ValidationError("file extension does not match its content type")
+    if not _check_video_signature(ext, file_bytes):
+        raise ValidationError("video signature is invalid")
+    return ext, expected_type
+
+
+def _store_social_image(
+    db,
+    ctx: MemberContext,
+    *,
+    ext: str,
+    expected_type: str,
+    file_bytes: bytes,
+    public_base_url: str,
+    now=None,
+) -> dict:
+    """Store one already-validated image and record the upload.
+    The record carries the content hash (TW-1829) so the avatar
+    flow can tell "the same picture again" from a change without
+    re-reading stored bytes. Returns the upload row's public shape
+    plus the storage path."""
     storage_path = f"{ctx.user_id}/{uuid4().hex}.{ext}"
     try:
         db.storage.from_(SOCIAL_MEDIA_BUCKET).upload(
@@ -4273,6 +4301,7 @@ def upload_social_media(
                 "storage_path": storage_path,
                 "content_type": expected_type,
                 "file_size": len(file_bytes),
+                "content_sha256": hashlib.sha256(file_bytes).hexdigest(),
                 "created_at": _resolve_now(now),
             },
         )
@@ -4299,6 +4328,173 @@ def upload_social_media(
         "url": media_ref,
         "content_type": expected_type,
         "file_size": len(file_bytes),
+        "storage_path": storage_path,
+    }
+
+
+def upload_social_media(
+    db,
+    user_id: UUID,
+    *,
+    filename: str,
+    file_bytes: bytes,
+    content_type: str,
+    public_base_url: str,
+    now=None,
+) -> dict:
+    ctx = get_member_context(db, user_id)
+    _require_voice(ctx)
+    ext, expected_type = _validate_social_media(filename, file_bytes, content_type)
+    stored = _store_social_image(
+        db,
+        ctx,
+        ext=ext,
+        expected_type=expected_type,
+        file_bytes=file_bytes,
+        public_base_url=public_base_url,
+        now=now,
+    )
+    return {
+        key: stored[key]
+        for key in ("id", "ref", "media_ref", "url", "content_type", "file_size")
+    }
+
+
+# ---------------------------------------------------------------------------
+# Profile pictures (TW-1829). The founder's shape, Twitter's:
+# setting a new profile picture is a post. One endpoint takes the
+# image bytes through the same validation family as the post
+# media upload, stores them through the same pipeline, points
+# the profile's avatar_ref at the new ref, and — when the picture
+# actually changed — writes the announcement as a feed post of
+# post_type 'profile_picture' carrying the picture, so it reacts,
+# comments, and repost-fans-out exactly like any other post.
+# "Changed" is judged by content: the upload records carry the
+# bytes' sha256, and re-setting the identical picture is a no-op
+# that stores nothing and posts nothing. An avatar_ref that did
+# not come through the pipeline (set directly on the profile, or
+# minted before hashes were recorded) has no hash to compare, so
+# setting a picture over it always counts as a change. Clearing
+# the picture is supported and never posts.
+# ---------------------------------------------------------------------------
+
+
+def _avatar_upload_row(db, user_id: str, avatar_ref: str) -> dict | None:
+    """The rsn_media_uploads row behind a member's current
+    avatar_ref, when the ref came through the upload pipeline.
+    Refs are public URLs ending in the storage path, so the row
+    matches on that suffix, and only among the member's own
+    uploads: another member's identical picture is not this
+    member's picture."""
+    for row in _fetch(db, "rsn_media_uploads", user_id=user_id):
+        if avatar_ref.endswith("/" + row["storage_path"]):
+            return row
+    return None
+
+
+def _create_profile_picture_post(
+    db, ctx: MemberContext, avatar_ref: str, *, now=None
+) -> dict:
+    """The announcement post for a picture change. System path,
+    like create_celebration_post: there is no member route that
+    mints this type, it is a fact (the member changed their
+    picture) before it is a post. A metro post in the member's
+    own name carrying the new picture as its media."""
+    now = _resolve_now(now)
+    post = _insert(
+        db,
+        "rsn_posts",
+        {
+            "id": str(uuid4()),
+            "author_id": ctx.user_id,
+            "group_id": None,
+            "post_type": "profile_picture",
+            "body": "New profile picture",
+            "media_refs": [avatar_ref],
+            "visibility": "metro",
+            "audience_scope": "group",
+            "created_at": now,
+        },
+    )
+    return _post_out(db, post, ctx)
+
+
+def set_profile_avatar(
+    db,
+    user_id: UUID,
+    *,
+    filename: str,
+    file_bytes: bytes,
+    content_type: str,
+    public_base_url: str,
+    now=None,
+) -> dict:
+    """Upload a new profile picture and set it, in one call.
+    Returns the member's profile, whether the picture changed,
+    and the announcement post when one was written (None when
+    the same picture was set again)."""
+    ctx = get_member_context(db, user_id)
+    _require_voice(ctx)
+    profile = _fetch_one(db, "rsn_profiles", user_id=ctx.user_id)
+    if profile is None:
+        raise NotFoundError("no profile yet")
+    ext, expected_type = _validate_social_image(filename, file_bytes, content_type)
+    now = _resolve_now(now)
+    current_ref = profile.get("avatar_ref")
+    if current_ref:
+        current_row = _avatar_upload_row(db, ctx.user_id, current_ref)
+        if (
+            current_row is not None
+            and current_row.get("content_sha256")
+            == hashlib.sha256(file_bytes).hexdigest()
+        ):
+            # The same picture again: not a change, so no new
+            # stored object, no profile write, no second post.
+            return {
+                "profile": _profile_out(profile),
+                "avatar_changed": False,
+                "announcement_post": None,
+            }
+    stored = _store_social_image(
+        db,
+        ctx,
+        ext=ext,
+        expected_type=expected_type,
+        file_bytes=file_bytes,
+        public_base_url=public_base_url,
+        now=now,
+    )
+    # rsn_profiles is keyed by user_id, the upsert's own shape.
+    db.table("rsn_profiles").update(
+        {"avatar_ref": stored["media_ref"], "updated_at": now}
+    ).eq("user_id", ctx.user_id).execute()
+    updated = _fetch_one(db, "rsn_profiles", user_id=ctx.user_id)
+    post = _create_profile_picture_post(db, ctx, stored["media_ref"], now=now)
+    return {
+        "profile": _profile_out(updated),
+        "avatar_changed": True,
+        "announcement_post": post,
+    }
+
+
+def clear_profile_avatar(db, user_id: UUID, *, now=None) -> dict:
+    """Remove the profile picture without posting. Returns the
+    member's profile and whether a picture was actually set."""
+    ctx = get_member_context(db, user_id)
+    _require_voice(ctx)
+    profile = _fetch_one(db, "rsn_profiles", user_id=ctx.user_id)
+    if profile is None:
+        raise NotFoundError("no profile yet")
+    had_picture = profile.get("avatar_ref") is not None
+    if had_picture:
+        db.table("rsn_profiles").update(
+            {"avatar_ref": None, "updated_at": _resolve_now(now)}
+        ).eq("user_id", ctx.user_id).execute()
+        profile = _fetch_one(db, "rsn_profiles", user_id=ctx.user_id)
+    return {
+        "profile": _profile_out(profile),
+        "avatar_changed": had_picture,
+        "announcement_post": None,
     }
 
 

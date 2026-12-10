@@ -26,6 +26,10 @@ TW-1824 adds the follow graph (POST / DELETE / GET under
 The TW-1824 reconciliation adds the local member directory
 (GET /profiles/local, registered before /profiles/{user_id})
 and the media upload's "ref" response alias.
+TW-1829 adds the profile-picture flow (POST / DELETE under
+/profiles/me/avatar): an upload through the media pipeline's
+validation that sets the member's avatar and, on an actual
+change, writes the announcement post.
 
 Auth: Twistor Identity JWT (RS256), verified through the identity
 service exactly as Telemetry does. The member's user_id is the token
@@ -121,6 +125,42 @@ def upsert_my_profile(
     db: Client = Depends(get_db),
 ):
     return _call(service.upsert_my_profile, db, UUID(claims["sub"]), payload)
+
+
+@router.post("/profiles/me/avatar")
+@limiter.limit("60/minute")
+async def set_my_avatar(
+    request: Request,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+    file: UploadFile = File(...),
+):
+    # TW-1829: upload a new profile picture and set it in one
+    # call. Bytes are read with the same one byte of headroom as
+    # /media so an oversize image is refused by the service's own
+    # check. Registered with the other /profiles/me routes, before
+    # /profiles/{user_id} can parse "me" as an id.
+    file_bytes = await file.read(service.SOCIAL_MEDIA_MAX_BYTES + 1)
+    return _call(
+        service.set_profile_avatar,
+        db,
+        UUID(claims["sub"]),
+        filename=file.filename or "image",
+        file_bytes=file_bytes,
+        content_type=file.content_type or "",
+        public_base_url=settings.supabase_url,
+    )
+
+
+@router.delete("/profiles/me/avatar")
+@limiter.limit("60/minute")
+def clear_my_avatar(
+    request: Request,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    # TW-1829: clearing the picture never posts.
+    return _call(service.clear_profile_avatar, db, UUID(claims["sub"]))
 
 
 @router.get("/profiles/local")

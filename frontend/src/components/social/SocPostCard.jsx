@@ -366,7 +366,7 @@ export default function SocPostCard({
       data-post-id={post.id}
       data-format={post.format}
     >
-      {post.repostOf ? (
+      {post.repostOf || post.repostedById ? (
         <p className="soc-card__chain" data-testid="repost-chain">
           {reposterLabel}
         </p>

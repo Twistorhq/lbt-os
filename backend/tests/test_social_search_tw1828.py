@@ -286,12 +286,12 @@ class TestVideoUploads:
         assert post["media_refs"] == [ref]
 
 
-class TestMigrationV8:
+class TestMigrationV9:
     def test_bucket_admits_video_and_stays_file_only(self):
         from pathlib import Path
 
         sql = (
-            Path(__file__).resolve().parents[2] / "supabase" / "migration_social_v8.sql"
+            Path(__file__).resolve().parents[2] / "supabase" / "migration_social_v9.sql"
         ).read_text()
         assert "FILE ONLY" in sql
         for mime in ("video/mp4", "video/quicktime", "video/webm", "image/png"):

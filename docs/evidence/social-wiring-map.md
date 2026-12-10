@@ -26,7 +26,7 @@ Evidence), **[read]** confirmed by reading the code only.
 
 | # | Finding | Fix |
 |---|---|---|
-| 1 | **Video posts could not work in production.** The composer's Video format uploads a clip, but `POST /media` accepted images only and the `social-media` bucket allowed image types only. The seeded demo hid this with a hard-coded clip URL. | Upload accepts mp4 / mov / webm (extension, declared type, container signature, 50 MB cap; images stay 10 MB). Bucket widening in `supabase/migration_social_v8.sql`, **file only, awaiting the founder's deploy word**. |
+| 1 | **Video posts could not work in production.** The composer's Video format uploads a clip, but `POST /media` accepted images only and the `social-media` bucket allowed image types only. The seeded demo hid this with a hard-coded clip URL. | Upload accepts mp4 / mov / webm (extension, declared type, container signature, 50 MB cap; images stay 10 MB). Bucket widening in `supabase/migration_social_v9.sql` (renumbered from v8 when TW-1829 took v8 on main), **file only, awaiting the founder's deploy word**. |
 | 2 | Top-bar search was inert. | `GET /search` built and wired (see Search). |
 | 3 | No way to report a post from the feed. | Card **More > Report** files `POST /reports`. |
 | 4 | No way to block from the feed. | Card **More > Block** with a confirm, `POST /blocks`. |

@@ -7,6 +7,7 @@ import SocNotificationsPanel from './SocNotificationsPanel'
 import SocTonightRow, { formatListingWhen } from './SocTonightRow'
 import SocSafetyCard from './SocSafetyCard'
 import { fill, getStrings } from './strings'
+import { feedEntryKey } from '../../lib/socialFeed'
 import { liveFeedClient } from '../../lib/socialFeedClient'
 import { bindThemeMember } from '../../lib/socialTheme'
 import './social.css'
@@ -29,6 +30,14 @@ import './social.css'
  * member card, the Tonight row in the center column, and the
  * safety card. Below the desktop breakpoint the shell stacks to
  * the single column, center first.
+ *
+ * TW-1827: feed entries key on feedEntryKey, not the post id. The
+ * TW-1824 fan-out serves the root post annotated with its
+ * reposter, so an original and a repost of it can share one feed;
+ * keyed by post id alone the two cards collided (duplicate React
+ * key, state bleeding between them). The demo entry mounts this
+ * same screen, so the shell and this fix reach the founder's
+ * localhost window unchanged.
  *
  * Data arrives through the client contract (lib/socialFeedClient).
  * Callers may inject a different client, which is how tests and
@@ -93,9 +102,14 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
       if (!client.fetchProfile) return
       const ids = [
         ...new Set(
-          feed.flatMap((p) =>
-            p.repostOf ? [p.authorId, p.repostOf.authorId] : [p.authorId],
-          ),
+          feed.flatMap((p) => {
+            const entryIds = [p.authorId]
+            if (p.repostOf) entryIds.push(p.repostOf.authorId)
+            // A fan-out entry's chain line names its reposter;
+            // resolve that profile too, not just authors (TW-1827).
+            if (p.repostedById) entryIds.push(p.repostedById)
+            return entryIds
+          }),
         ),
       ]
       const found = {}
@@ -215,10 +229,14 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
   function handleReposted(repost) {
     // A repost is a metro post by the viewer: it belongs at the top
     // of the unfiltered feed, exactly where the fan-out puts it on
-    // every follower's timeline.
+    // every follower's timeline. Dedupe is by entry, not post id:
+    // the original may already be in the feed, and the viewer's
+    // repost of it is a second entry, not a duplicate (TW-1827).
     if (!groupFilter) {
       setPosts((prev) =>
-        prev.some((p) => p.id === repost.id) ? prev : [repost, ...prev],
+        prev.some((p) => feedEntryKey(p) === feedEntryKey(repost))
+          ? prev
+          : [repost, ...prev],
       )
     }
   }
@@ -272,18 +290,57 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
   }
 
   function handlePostUpdated(updated) {
-    setPosts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
+    setPosts((prev) =>
+      prev.map((p) => {
+        if (p.id !== updated.id) return p
+        // The chain annotation belongs to the entry, not the post
+        // (TW-1827). A fan-out entry is the root post annotated
+        // with its reposter, and SocPostCard builds its update
+        // payloads by spreading the card's own post — so an update
+        // issued from any entry for a post must land on every
+        // entry for that post while each entry keeps its OWN
+        // annotation. Pinning only one way let a fan-out card's
+        // payload stamp its reposter onto the original entry,
+        // changing that entry's key and recreating the duplicate
+        // (Rosa's TW-1827 HOLD). Embed entries take the payload
+        // whole: their repostOf embed is part of the update (the
+        // repost path bumps the embed's counts through it).
+        if (p.repostOf) return updated
+        return {
+          ...updated,
+          repostedById: p.repostedById,
+          repostedByName: p.repostedByName,
+        }
+      }),
+    )
+    // TW-1828: the pinned shared post takes the same update.
     setShared((prev) =>
-      prev.post && prev.post.id === updated.id ? { ...prev, post: updated } : prev,
+      prev.post && prev.post.id === updated.id
+        ? {
+            ...prev,
+            post: prev.post.repostOf
+              ? updated
+              : {
+                  ...updated,
+                  repostedById: prev.post.repostedById,
+                  repostedByName: prev.post.repostedByName,
+                },
+          }
+        : prev,
     )
   }
 
   function handleRepostUndone(rootId) {
-    // The viewer's own repost entry leaves their timeline.
+    // TW-1828: the viewer's own repost entry leaves their timeline,
+    // in either shape: a direct repost post (repostOf embed) or a
+    // fan-out entry of the root annotated with the viewer (TW-1827).
+    const mine = me ? me.userId : null
     setPosts((prev) =>
-      prev.filter(
-        (p) => !(p.repostOf && p.repostOf.id === rootId && me && p.authorId === me.userId),
-      ),
+      prev.filter((p) => {
+        if (!mine) return true
+        if (p.repostOf) return !(p.repostOf.id === rootId && p.authorId === mine)
+        return !(p.id === rootId && p.repostedById === mine)
+      }),
     )
   }
 
@@ -718,7 +775,7 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
               <div className="soc-feed__list">
                 {posts.map((post) => (
                   <SocPostCard
-                    key={post.id}
+                    key={feedEntryKey(post)}
                     locale={locale}
                     post={post}
                     me={me}
