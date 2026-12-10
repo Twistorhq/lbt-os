@@ -374,6 +374,47 @@ def seed_demo_db(now: datetime | None = None) -> tuple[DemoDb, list[dict]]:
         db, UUID(priya), UUID(quick["id"]), now=now - timedelta(minutes=25)
     )
 
+    # A member-hosted night in the group (TW-1828 follow-up), so the
+    # night page has a real event to show: Maya hosts, Deshawn and
+    # Priya are going. Non-members see it once they join the group.
+    porch = service.create_event(
+        db,
+        UUID(maya),
+        models.EventCreate(
+            group_id=UUID(group["id"]),
+            title="Porch swap night",
+            description="Bring starts, cuttings, or extra jars. Take what you need.",
+            starts_at=now + timedelta(days=2, hours=1),
+            ends_at=now + timedelta(days=2, hours=3),
+            min_tier_view="verified",
+            min_tier_rsvp="verified",
+            min_age_band="age_18_plus",
+            venue_type="venue",
+            audience_scope="group",
+        ),
+        now=now - timedelta(days=1),
+    )
+    service.set_event_location(
+        db,
+        UUID(maya),
+        UUID(porch["id"]),
+        models.EventLocationIn(
+            venue_name="Highland Square gazebo",
+            street_address="3200 W 32nd Ave, Denver, CO",
+            latitude=39.7621,
+            longitude=-105.0295,
+            arrival_instructions="Look for the green folding tables.",
+        ),
+        now=now - timedelta(days=1),
+    )
+    for uid in (deshawn, priya):
+        service.request_rsvp(
+            db,
+            UUID(uid),
+            models.RsvpCreate(event_id=UUID(porch["id"])),
+            now=now - timedelta(hours=20),
+        )
+
     nye = datetime(2026, 12, 31, 20, 0, tzinfo=timezone.utc)
     db.seed(
         "evt_gold_listings",
