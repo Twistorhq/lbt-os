@@ -28,7 +28,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
-from test_social_core_loop import NOW, FakeDb, add_member
+from test_social_core_loop import NOW, add_member
 from test_social_member_surfaces_tw1823 import FakeStorageDb
 
 from app.social import models, service
@@ -90,9 +90,7 @@ class TestSetAvatar:
         assert out["avatar_changed"] is True
         ref = out["profile"].avatar_ref
         assert ref is not None
-        assert ref.startswith(
-            f"{BASE}/storage/v1/object/public/social-media/{member}/"
-        )
+        assert ref.startswith(f"{BASE}/storage/v1/object/public/social-media/{member}/")
         assert out["profile"].display_name == "Maya Torres"
         post = out["announcement_post"]
         assert post is not None
@@ -269,7 +267,9 @@ class TestRefusals:
             ("pic.mp4", PNG_BYTES, "video/mp4"),
         ],
     )
-    def test_bad_bytes_refused_like_the_media_upload(self, sdb, member, name, data, ctype):
+    def test_bad_bytes_refused_like_the_media_upload(
+        self, sdb, member, name, data, ctype
+    ):
         with pytest.raises(service.ValidationError):
             set_avatar(sdb, member, name=name, data=data, ctype=ctype)
         # A refused picture changes nothing and posts nothing.
@@ -328,7 +328,14 @@ class TestPipelineAndMigration:
             public_base_url=BASE,
             now=NOW,
         )
-        assert set(out) == {"id", "ref", "media_ref", "url", "content_type", "file_size"}
+        assert set(out) == {
+            "id",
+            "ref",
+            "media_ref",
+            "url",
+            "content_type",
+            "file_size",
+        }
         assert out["ref"] == out["media_ref"] == out["url"]
         uploads = sdb.rows("rsn_media_uploads")
         assert len(uploads) == 1
