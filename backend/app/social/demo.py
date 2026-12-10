@@ -422,6 +422,37 @@ def seed_demo_db(now: datetime | None = None) -> tuple[DemoDb, list[dict]]:
             now=now - timedelta(hours=20),
         )
 
+    # TW-1828 finish: one moderation action, so the appeal screen has
+    # something real to show. A desk staff identity (seeded here, NOT in
+    # the member switcher) works a demo report against Deshawn and issues
+    # a strike through the real Safety Desk service path. Demo data only.
+    desk = _seed_member(db)
+    db.seed("rsn_safety_staff", {"user_id": desk, "role": "staff", "status": "active"})
+    demo_report = service.create_report(
+        db,
+        UUID(maya),
+        models.ReportCreate(
+            target_type="post",
+            target_id=UUID(quick["id"]),
+            subject_user_id=UUID(deshawn),
+            category="harassment",
+            description="Demo report for the appeal screen (demo data).",
+        ),
+        now=now - timedelta(hours=4),
+    )
+    service.claim_report(
+        db, UUID(desk), UUID(demo_report["id"]), now=now - timedelta(hours=3)
+    )
+    service.issue_sanction(
+        db,
+        UUID(desk),
+        UUID(demo_report["id"]),
+        models.SanctionCreate(
+            action="strike", reason_category="harassment", note="Demo strike."
+        ),
+        now=now - timedelta(hours=3),
+    )
+
     nye = datetime(2026, 12, 31, 20, 0, tzinfo=timezone.utc)
     db.seed(
         "evt_gold_listings",
