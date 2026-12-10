@@ -354,7 +354,7 @@ def test_terms_revocation_deactivates_and_withdraws(tmp_path):
     # Listings lib-a alone carried are withdrawn; the merged concert
     # stays, because lib-b still carries it.
     assert set(_gold_by_title(store)) == {"Winter Concert"}
-    assert result["withdrawn"] == 2
+    assert result["publish"]["removed"] == 2
 
 
 def test_disable_after_load_withdraws_gold(tmp_path):
@@ -365,10 +365,28 @@ def test_disable_after_load_withdraws_gold(tmp_path):
     result = staging_bridge.run_load(store, staging, NOW)
     assert result["sources"]["lib-a"] == {"status": "inactive"}
     assert set(_gold_by_title(store)) == {"Winter Concert"}
-    assert result["withdrawn"] == 2
+    assert result["publish"]["removed"] == 2
     # And it stays withdrawn on a further run: no resurrection.
     staging_bridge.run_load(store, staging, NOW)
     assert set(_gold_by_title(store)) == {"Winter Concert"}
+
+
+def test_revoked_source_leaves_no_residue_on_merged_listing(tmp_path):
+    staging = make_staging(tmp_path)
+    store = MemoryStore()
+    staging_bridge.run_load(store, staging, NOW)
+    concert = _gold_by_title(store)["Winter Concert"]
+    assert concert["attribution_text"] == "Listed from Library A and Library B"
+    _staging_update(
+        staging,
+        "UPDATE sources SET terms_status = 'rejected' WHERE slug = 'lib-a'",
+    )
+    staging_bridge.run_load(store, staging, NOW)
+    concert = _gold_by_title(store)["Winter Concert"]
+    # The survivor is rebuilt from the active source only: the
+    # revoked source's credit and link are gone, not just demoted.
+    assert concert["attribution_text"] == "Listed from Library B"
+    assert concert["primary_source_url"] == "https://b.example/b-dup"
 
 
 def test_dark_source_rows_flow_after_staging_activation(tmp_path):

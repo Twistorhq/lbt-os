@@ -481,6 +481,7 @@ class IngestPipeline:
             for row in listing.sources
             if (src := source_by_id.get(row.source_id)) is not None
             and src.terms_posture == "index_facts"
+            and src.active
             and row.source_url
         ]
         indexable.sort(key=lambda r: (r.authority, -r.last_seen_at.timestamp()))

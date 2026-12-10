@@ -52,12 +52,12 @@ Branch dre/tw-1830-events-load, off origin/main ba79e07, worktree
   the production run once the migrations are applied) plus an
   exact launch-window completeness verification through silver
   provenance.
-- backend/tests/test_events_staging_load_tw1830.py (NEW): 11
+- backend/tests/test_events_staging_load_tw1830.py (NEW): 12
   tests (see section 3).
 
 ## 3. Proof
 
-- New tests, 11 passed: sync eligibility with the dark source
+- New tests, 12 passed: sync eligibility with the dark source
   inactive and held sources unregistered; publish set with
   attribution (including the cross-source merge: one listing,
   "Listed from Library A and Library B"); flagged rows excluded
@@ -99,11 +99,32 @@ Branch dre/tw-1830-events-load, off origin/main ba79e07, worktree
 Rosa Delgado, first gate on cebe417: HOLD, one major (M1: the
 staging mirror worked only in the activation direction; terms
 revocation did not propagate and disable-after-load did not
-withdraw gold), nits N1-N6. Fix round (this commit): sync
+withdraw gold), nits N1-N6. Fix round one (25b72d6): sync
 deactivates bridge sources absent from the accepted set;
 run_load withdraws solely-inactive-carried gold after publish
 (M1); unknown statuses fail closed (N1); naive timestamps fail
 in the bridge and are zone-guarded in the CLI verifier (N2, N3);
 this evidence file (N4); migration wrapped in BEGIN/COMMIT
-(N5); flagged+cancelled fixture row (N6). Scoped re-review
-requested on the fix diff.
+(N5); flagged+cancelled fixture row (N6).
+
+Scoped re-review of 25b72d6: M1 closed in both directions for
+solely-carried gold (revocation, disable, and full registry
+removal all probed), N1-N6 each verified closed; one major
+remained (M1-R): on a merged listing that survives on an active
+source, the revoked source's attribution label, primary link,
+and freshness vote survived, because gate_decision and
+_gold_row built their indexable set without checking
+source.active. Fix round two (this commit): both indexable
+sets now require src.active (gate.py, pipeline.py _gold_row),
+so publish itself rebuilds surviving merged gold from active
+sources only and removes gold no active source carries; the
+bridge withdrawal step remains as a backstop with its rule
+stated exactly (N8). New test:
+test_revoked_source_leaves_no_residue_on_merged_listing
+asserts the survivor reads "Listed from Library B" with
+lib-b's URL after lib-a's revocation. New-file tests: 12
+passed. Full suite: 3,728 passed plus one flake
+(test_map_overlay_router_tw1778 threaded test, passes in
+isolation, code untouched by this branch; the file's other
+failure is the known hardcoded-clock red). Real staging proof
+unchanged: 1,913 gold, window 252/252.

@@ -286,16 +286,18 @@ def sync_sources(store, staging_db: str | Path) -> list[SourceConfig]:
 
 
 def _withdraw_inactive_gold(store) -> int:
-    """Remove gold for listings no active source carries anymore.
+    """Backstop: remove gold for listings no active source carries.
 
-    The publish gate judges a listing by its sources' posture and
-    freshness; it has no notion of a source going inactive after
-    the fact. So when a bridge source deactivates (staging disabled
-    it, or its terms were revoked and sync deactivated it here),
-    this step withdraws the gold of every listing whose sources
-    are ALL inactive bridge sources. A listing any active source
-    (bridge or native) still carries stays published, with that
-    source's attribution. Returns the number withdrawn.
+    The publish gate excludes inactive sources from its indexable
+    set, so publish itself removes gold that only inactive sources
+    carry, and rebuilds surviving merged gold from the active
+    sources only. This step is the bridge's own guarantee on top
+    of that, run after publish: any gold row still present for a
+    listing whose sources are ALL inactive bridge sources is
+    removed. A listing co-carried by any other source (an active
+    bridge source, or a native source of any state) is not this
+    step's to withdraw; the gate's indexable rule governs those.
+    Returns the number withdrawn.
     """
     inactive = {
         s.id for s in store.all_sources() if s.connector == CONNECTOR and not s.active

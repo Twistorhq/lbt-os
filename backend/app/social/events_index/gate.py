@@ -3,7 +3,9 @@
 A listing may surface publicly only when all of these hold:
 
 - at least one evt_listing_sources row with a source_url,
-- that source's terms_posture is index_facts,
+- that source's terms_posture is index_facts and the source is
+  active (a deactivated source's facts, freshness, and credit no
+  longer carry a listing: TW-1830 Rosa M1-R),
 - fetched_at and last_seen_at are present and fresh under the
   staleness ceiling (default 7 days, or three missed poll cycles for
   that source, whichever is later),
@@ -47,6 +49,7 @@ def gate_decision(
         for row in sources
         if (src := source_by_id.get(row.source_id)) is not None
         and src.terms_posture == "index_facts"
+        and src.active
     ]
     if not indexable:
         return GateDecision(False, "no_indexable_source")
