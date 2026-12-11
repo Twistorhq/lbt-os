@@ -65,6 +65,10 @@ jobs:
         run: npm ci
       - name: Build
         run: npm run build
+      - name: Test
+        # vitest run: the frontend suites (src/**/__tests__) were only run
+        # by hand before; this makes every PR run them.
+        run: npm test
 
   gitleaks:
     runs-on: ubuntu-latest
