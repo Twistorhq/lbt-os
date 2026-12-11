@@ -5,6 +5,7 @@ import { fill, getStrings } from './strings'
 import { feedEntryKey, isVideoRef } from '../../lib/socialFeed'
 import { liveFeedClient } from '../../lib/socialFeedClient'
 import './social.css'
+import { appPath } from '../../lib/appPath'
 
 /**
  * SocVideoScreen (TW-1824): the local video surface — TikTok's
@@ -240,7 +241,7 @@ export default function SocVideoScreen({
     <SocScreen title={s.videoTitle} scheme="venue" themed>
       <p className="soc-video__scope">{s.videoScope}</p>
       <p className="soc-video__scope">{s.scopeLocal}</p>
-      <a className="soc-btn soc-btn--text" href="/social">
+      <a className="soc-btn soc-btn--text" href={appPath('/social')}>
         {s.backToFeed}
       </a>
 
