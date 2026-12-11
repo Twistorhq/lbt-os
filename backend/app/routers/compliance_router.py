@@ -48,6 +48,6 @@ def route_job(body: RouteRequest, auth: Annotated[AuthContext, Depends(get_auth)
 @router.get("/audit")
 def list_audit(auth: Annotated[AuthContext, Depends(get_auth)], limit: int = 100):
     records = service.get_default_store().list(
-        org_id=auth.org_id, limit=min(limit, 500)
+        org_id=auth.org_id, limit=max(0, min(limit, 500))
     )
     return [r.model_dump(mode="json") for r in records]

@@ -16,8 +16,10 @@ launch. Nothing deployed; Trades stays prod-ready, not live.
 - `data/denver_rules.json`: Angela's table as data, version
   1.0.0-angela-2026-12-11. Licensed classes with sources, task rules,
   insurance floor (GL $1M/$2M, WC $100K/$250K), monthly verification
-  policy, lead/asbestos/roofing overlays. Counsel revisions replace
-  this file with no code change.
+  policy, lead/asbestos/roofing overlays, and the dynamic-branch
+  thresholds and credential names (dynamic_rules). Counsel revisions
+  to those values replace this file with no code change; a new task
+  shape or new routing logic still needs code.
 - `backend/app/routers/compliance_router.py`: GET rules, POST
   classify, POST route, GET audit, org-scoped auth, registered in
   main under /api/v1.
@@ -105,3 +107,39 @@ blocking every lane; handyman routing stays blocked.
 Ready for Angela re-gate, then Rosa. Nothing deployed, no merge
 word asked. Colorado counsel and payment-shape decisions remain
 pre-launch.
+
+## Rosa HOLD fix round (Dec 11, 2026)
+
+All three probe-confirmed holds and four nits fixed, each with a
+probe-case test; 47/47 tests green, ruff check and format clean.
+Rule table bumped to 1.2.0-angela-2026-12-11 (dynamic_rules added,
+values unchanged from Angela's table).
+
+1. Future-dated verification: freshness now has a lower bound
+   (0 <= age <= interval). A credential verified +1 day or +10
+   years out is suspended until rechecked, never eligible; future-
+   dated insurance verification likewise fails both lanes.
+2. Insurance expiry evidence: a certificate with no expires_on
+   fails the licensed floor (and the handyman platform standard),
+   same evidence rule as credentials.
+3. Audit immutability: AuditStore deep-copies records on append
+   and on list, so no caller-held reference (list result, append
+   return, routing result, original record) can mutate stored
+   history. Append-only interface, now immutable records.
+
+Nits: dynamic thresholds and credential names moved into rule data
+(dynamic_rules: drywall/demolition/refrigeration/structural
+thresholds, class names, property-scope credential lists, EPA 608 /
+RRP / asbestos credential names, lead year; small-structure
+over-limit credential/specialty on the task rules), validated at
+load; evidence claim corrected above. Duplicate credentials
+decided: one usable copy satisfies a slot and an expired duplicate
+beside it does not suspend, either order, alternates included;
+expired copies only still suspend. Suspension is decided by a
+structured reason flag on each problem, never message substring
+(test: a credential named "suspended-..." with a non-suspending
+problem does not suspend). Negative and zero audit limits return
+empty, clamped in the router as well.
+
+Ready for Rosa re-gate. Nothing deployed, no merge word asked.
+Colorado counsel and payment-shape decisions remain pre-launch.

@@ -54,6 +54,10 @@ class TaskRule(BaseModel):
     # escalate to the broadest class, never default downward.
     dynamic: bool = False
     specialty: str | None = None
+    # Exempt-lane tasks that become licensed over a size limit name
+    # the over-limit credential/specialty here, as data.
+    over_limit_credential: str | None = None
+    over_limit_specialty: str | None = None
     note: str = ""
     source: str = ""
 
@@ -78,6 +82,71 @@ class VerificationPolicy(BaseModel):
     source: str = ""
 
 
+class DynamicRules(BaseModel):
+    """Thresholds and credential names the dynamic branches resolve
+    from job facts. These live in the rule data so counsel revisions
+    to a threshold or class name need no code change; a new task
+    shape or new logic still does."""
+
+    residential_property_types: list[str] = Field(
+        default_factory=lambda: ["one-two-family", "townhouse"]
+    )
+    known_property_types: list[str] = Field(
+        default_factory=lambda: [
+            "one-two-family",
+            "townhouse",
+            "multifamily",
+            "commercial",
+        ]
+    )
+    # Scope-gated credentials: residential-only never satisfies a
+    # multifamily/commercial slot, commercial-only never residential.
+    residential_only_credentials: list[str] = Field(
+        default_factory=lambda: [
+            "denver-hvac-residential",
+            "denver-refrigeration-class-b",
+        ]
+    )
+    commercial_only_credentials: list[str] = Field(
+        default_factory=lambda: ["denver-hv-class-a"]
+    )
+    drywall_exempt_max_sqft: float = 32
+    drywall_over_task: str = "drywall-over-32sqft"
+    landmark_glass_credential: str = "specialty-class-d"
+    landmark_glass_specialty: str = "windows-landmark"
+    mechanical_disconnect_credential: str = "denver-hvac-residential"
+    structural_residential_credential: str = "building-contractor-class-c"
+    structural_residential_alternates: list[str] = Field(
+        default_factory=lambda: [
+            "building-contractor-class-b",
+            "general-contractor-class-a",
+        ]
+    )
+    structural_b2_max_highest_floor_ft: float = 30
+    structural_b2_credential: str = "building-contractor-class-b2"
+    structural_b2_alternates: list[str] = Field(
+        default_factory=lambda: [
+            "building-contractor-class-b",
+            "general-contractor-class-a",
+        ]
+    )
+    structural_b_credential: str = "building-contractor-class-b"
+    structural_b_alternates: list[str] = Field(
+        default_factory=lambda: ["general-contractor-class-a"]
+    )
+    structural_high_rise_credential: str = "general-contractor-class-a"
+    demolition_class_b_max_height_ft: float = 30
+    demolition_class_b_credential: str = "denver-demolition-class-b"
+    demolition_class_a_credential: str = "denver-demolition-class-a"
+    refrigeration_class_b_max_tons: float = 5
+    refrigeration_class_b_credential: str = "denver-refrigeration-class-b"
+    refrigeration_class_a_credential: str = "denver-refrigeration-class-a"
+    epa_608_credential: str = "epa-section-608"
+    rrp_credential: str = "epa-rrp-firm"
+    asbestos_credential: str = "co-asbestos-abatement"
+    lead_pre_1978_year: int = 1978
+
+
 class RuleTable(BaseModel):
     table_id: str
     version: str
@@ -88,6 +157,7 @@ class RuleTable(BaseModel):
     verification: VerificationPolicy
     licensed_classes: list[LicensedClass]
     task_rules: list[TaskRule]
+    dynamic_rules: DynamicRules = Field(default_factory=DynamicRules)
     overlays: dict = Field(default_factory=dict)
 
     def rule_for(self, task: str) -> TaskRule | None:

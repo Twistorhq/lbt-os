@@ -1,4 +1,54 @@
 {
+  "dynamic_rules": {
+    "asbestos_credential": "co-asbestos-abatement",
+    "commercial_only_credentials": [
+      "denver-hv-class-a"
+    ],
+    "demolition_class_a_credential": "denver-demolition-class-a",
+    "demolition_class_b_credential": "denver-demolition-class-b",
+    "demolition_class_b_max_height_ft": 30,
+    "drywall_exempt_max_sqft": 32,
+    "drywall_over_task": "drywall-over-32sqft",
+    "epa_608_credential": "epa-section-608",
+    "known_property_types": [
+      "one-two-family",
+      "townhouse",
+      "multifamily",
+      "commercial"
+    ],
+    "landmark_glass_credential": "specialty-class-d",
+    "landmark_glass_specialty": "windows-landmark",
+    "lead_pre_1978_year": 1978,
+    "mechanical_disconnect_credential": "denver-hvac-residential",
+    "refrigeration_class_a_credential": "denver-refrigeration-class-a",
+    "refrigeration_class_b_credential": "denver-refrigeration-class-b",
+    "refrigeration_class_b_max_tons": 5,
+    "residential_only_credentials": [
+      "denver-hvac-residential",
+      "denver-refrigeration-class-b"
+    ],
+    "residential_property_types": [
+      "one-two-family",
+      "townhouse"
+    ],
+    "rrp_credential": "epa-rrp-firm",
+    "structural_b2_alternates": [
+      "building-contractor-class-b",
+      "general-contractor-class-a"
+    ],
+    "structural_b2_credential": "building-contractor-class-b2",
+    "structural_b2_max_highest_floor_ft": 30,
+    "structural_b_alternates": [
+      "general-contractor-class-a"
+    ],
+    "structural_b_credential": "building-contractor-class-b",
+    "structural_high_rise_credential": "general-contractor-class-a",
+    "structural_residential_alternates": [
+      "building-contractor-class-b",
+      "general-contractor-class-a"
+    ],
+    "structural_residential_credential": "building-contractor-class-c"
+  },
   "insurance_floor": {
     "general_liability_aggregate_cents": 200000000,
     "general_liability_per_occurrence_cents": 100000000,
@@ -396,6 +446,8 @@
       "dynamic": true,
       "lane": "handyman",
       "note": "Permit-exempt only within DCBC 130.3 size limits; unknown limits block, over limits licensed",
+      "over_limit_credential": "specialty-class-d",
+      "over_limit_specialty": "non-structural-residential-remodel",
       "source": "DCBC 130.3",
       "task": "small-accessory-structure"
     },
@@ -403,6 +455,8 @@
       "dynamic": true,
       "lane": "handyman",
       "note": "Permit-exempt only within DCBC 130.3 size limits; unknown limits block, over limits licensed",
+      "over_limit_credential": "specialty-class-d",
+      "over_limit_specialty": "fence",
       "source": "DCBC 130.3",
       "task": "small-fence"
     },
@@ -410,6 +464,8 @@
       "dynamic": true,
       "lane": "handyman",
       "note": "Permit-exempt only within DCBC 130.3 size limits; unknown limits block, over limits licensed",
+      "over_limit_credential": "specialty-class-d",
+      "over_limit_specialty": "open-deck",
       "source": "DCBC 130.3",
       "task": "small-deck"
     }
@@ -425,5 +481,5 @@
       "supervisor_departure"
     ]
   },
-  "version": "1.1.0-angela-2026-12-11"
+  "version": "1.2.0-angela-2026-12-11"
 }

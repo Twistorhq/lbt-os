@@ -22,6 +22,7 @@ from __future__ import annotations
 import re
 import threading
 import uuid
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 
 from .models import (
@@ -48,22 +49,13 @@ _DEDUCTIBLE_WAIVER = re.compile(
 )
 
 
-_RESIDENTIAL = ("one-two-family", "townhouse")
-_KNOWN_PROPERTY_TYPES = (*_RESIDENTIAL, "multifamily", "commercial")
-# Credentials whose scope is residential-only; never an alternate or
-# additional slot on multifamily/commercial property.
-_RESIDENTIAL_ONLY_CREDENTIALS = (
-    "denver-hvac-residential",
-    "denver-refrigeration-class-b",
-)
-# Commercial-only mechanical scope; never satisfies a residential slot.
-_COMMERCIAL_ONLY_CREDENTIALS = ("denver-hv-class-a",)
-
-
-def _property_gate_credentials(job: JobIntake, credentials: list[str]) -> list[str]:
-    if job.property_type in _RESIDENTIAL:
-        return [c for c in credentials if c not in _COMMERCIAL_ONLY_CREDENTIALS]
-    return [c for c in credentials if c not in _RESIDENTIAL_ONLY_CREDENTIALS]
+def _property_gate_credentials(
+    job: JobIntake, credentials: list[str], table: RuleTable
+) -> list[str]:
+    dyn = table.dynamic_rules
+    if job.property_type in dyn.residential_property_types:
+        return [c for c in credentials if c not in dyn.commercial_only_credentials]
+    return [c for c in credentials if c not in dyn.residential_only_credentials]
 
 
 def _blocked(task: JobTask, reason: str) -> TaskClassification:
@@ -77,6 +69,8 @@ def _classify_task(
     *,
     drywall_total_sqft: float = 0,
 ) -> TaskClassification:
+    dyn = table.dynamic_rules
+    residential = job.property_type in dyn.residential_property_types
     rule = table.rule_for(task.task)
     if rule is None:
         return TaskClassification(
@@ -98,18 +92,19 @@ def _classify_task(
         # two 20 sq ft pieces are 40 sq ft of permit work, not two
         # exempt repairs.
         if (
-            drywall_total_sqft > 32
-            or task.drywall_sqft > 32
+            drywall_total_sqft > dyn.drywall_exempt_max_sqft
+            or task.drywall_sqft > dyn.drywall_exempt_max_sqft
             or task.fire_rated_assembly
         ):
-            over = table.rule_for("drywall-over-32sqft")
+            over = table.rule_for(dyn.drywall_over_task)
             return TaskClassification(
                 task=task.task,
                 lane=Lane.LICENSED,
                 credential_required=over.credential if over else None,
                 specialty_required=over.specialty if over else None,
                 reasons=[
-                    "drywall over 32 sq ft aggregated per property/project "
+                    f"drywall over {dyn.drywall_exempt_max_sqft:g} sq ft "
+                    "aggregated per property/project "
                     f"({drywall_total_sqft:g} sq ft total) or fire-rated "
                     "assembly: permit work"
                 ],
@@ -118,14 +113,14 @@ def _classify_task(
         return TaskClassification(
             task=task.task,
             lane=Lane.LICENSED,
-            credential_required="specialty-class-d",
-            specialty_required="windows-landmark",
+            credential_required=dyn.landmark_glass_credential,
+            specialty_required=dyn.landmark_glass_specialty,
             reasons=["landmark or hazardous glass: permit required"],
         )
     if task.task == "mechanical-like-for-like-repair" and (
         task.disconnects_gas_or_flue_or_refrigerant
     ):
-        if job.property_type not in _RESIDENTIAL:
+        if not residential:
             return _blocked(
                 task,
                 "disconnecting gas/flue/refrigerant line on "
@@ -135,11 +130,11 @@ def _classify_task(
         return TaskClassification(
             task=task.task,
             lane=Lane.LICENSED,
-            credential_required="denver-hvac-residential",
+            credential_required=dyn.mechanical_disconnect_credential,
             reasons=["disconnecting gas/flue/refrigerant line: permit work"],
         )
     if task.task in ("plumbing-fixture-like-for-like", "window-door-same-size") and (
-        job.property_type not in ("one-two-family", "townhouse")
+        not residential
     ):
         return TaskClassification(
             task=task.task,
@@ -153,29 +148,23 @@ def _classify_task(
     # Dynamic classes follow building facts; missing facts block or
     # escalate to the broadest class, never default downward.
     if task.task == "structural-work":
-        if job.property_type in _RESIDENTIAL:
+        if residential:
             return TaskClassification(
                 task=task.task,
                 lane=Lane.LICENSED,
-                credential_required="building-contractor-class-c",
-                credential_alternates=[
-                    "building-contractor-class-b",
-                    "general-contractor-class-a",
-                ],
+                credential_required=dyn.structural_residential_credential,
+                credential_alternates=list(dyn.structural_residential_alternates),
                 reasons=["structural work, one/two-family or townhouse: Class C scope"],
             )
         if job.high_rise is True:
-            credential, alternates = "general-contractor-class-a", []
+            credential, alternates = dyn.structural_high_rise_credential, []
         elif job.high_rise is False and job.highest_floor_ft is not None:
-            if job.highest_floor_ft <= 30:
-                credential = "building-contractor-class-b2"
-                alternates = [
-                    "building-contractor-class-b",
-                    "general-contractor-class-a",
-                ]
+            if job.highest_floor_ft <= dyn.structural_b2_max_highest_floor_ft:
+                credential = dyn.structural_b2_credential
+                alternates = list(dyn.structural_b2_alternates)
             else:
-                credential = "building-contractor-class-b"
-                alternates = ["general-contractor-class-a"]
+                credential = dyn.structural_b_credential
+                alternates = list(dyn.structural_b_alternates)
         else:
             return _blocked(
                 task,
@@ -193,15 +182,16 @@ def _classify_task(
             ],
         )
     if task.task == "demolition":
-        if job.building_height_ft is not None and job.building_height_ft <= 30:
-            credential = "denver-demolition-class-b"
-            alternates = ["denver-demolition-class-a"]
-            reason = "demolition 30 ft or less: Class B scope"
+        max_b = dyn.demolition_class_b_max_height_ft
+        if job.building_height_ft is not None and job.building_height_ft <= max_b:
+            credential = dyn.demolition_class_b_credential
+            alternates = [dyn.demolition_class_a_credential]
+            reason = f"demolition {max_b:g} ft or less: Class B scope"
         elif job.building_height_ft is not None:
-            credential, alternates = "denver-demolition-class-a", []
-            reason = "demolition over 30 ft: Class A required"
+            credential, alternates = dyn.demolition_class_a_credential, []
+            reason = f"demolition over {max_b:g} ft: Class A required"
         else:
-            credential, alternates = "denver-demolition-class-a", []
+            credential, alternates = dyn.demolition_class_a_credential, []
             reason = "demolition height unknown: Class A required, never default to B"
         return TaskClassification(
             task=task.task,
@@ -210,7 +200,7 @@ def _classify_task(
             credential_alternates=alternates,
             reasons=[reason],
         )
-    if task.task == "hvac-residential-system" and job.property_type not in _RESIDENTIAL:
+    if task.task == "hvac-residential-system" and not residential:
         return _blocked(
             task,
             f"HVAC residential credential does not cover {job.property_type} "
@@ -218,17 +208,21 @@ def _classify_task(
         )
     if task.task == "refrigeration-system":
         if (
-            job.property_type in _RESIDENTIAL
+            residential
             and task.system_tons is not None
-            and task.system_tons <= 5
+            and task.system_tons <= dyn.refrigeration_class_b_max_tons
         ):
-            credential = "denver-refrigeration-class-b"
-            alternates = ["denver-refrigeration-class-a"]
-            reason = "residential refrigeration 5 tons or less: Class B scope"
-        else:
-            credential, alternates = "denver-refrigeration-class-a", []
+            credential = dyn.refrigeration_class_b_credential
+            alternates = [dyn.refrigeration_class_a_credential]
             reason = (
-                "refrigeration beyond residential 5-ton scope or tons "
+                f"residential refrigeration {dyn.refrigeration_class_b_max_tons:g} "
+                "tons or less: Class B scope"
+            )
+        else:
+            credential, alternates = dyn.refrigeration_class_a_credential, []
+            reason = (
+                "refrigeration beyond residential "
+                f"{dyn.refrigeration_class_b_max_tons:g}-ton scope or tons "
                 "unknown: Class A required"
             )
         return TaskClassification(
@@ -250,12 +244,7 @@ def _classify_task(
                 reasons=["within DCBC 130.3 size limits: permit-exempt"],
             )
         if task.within_exempt_size_limits is False:
-            specialty = {
-                "small-accessory-structure": "non-structural-residential-remodel",
-                "small-fence": "fence",
-                "small-deck": "open-deck",
-            }[task.task]
-            if job.property_type not in _RESIDENTIAL:
+            if not residential:
                 return _blocked(
                     task,
                     "over exempt size limits on non-residential property: "
@@ -264,8 +253,8 @@ def _classify_task(
             return TaskClassification(
                 task=task.task,
                 lane=Lane.LICENSED,
-                credential_required="specialty-class-d",
-                specialty_required=specialty,
+                credential_required=rule.over_limit_credential,
+                specialty_required=rule.over_limit_specialty,
                 reasons=["over DCBC 130.3 exempt size limits: permit work"],
             )
         return _blocked(
@@ -274,7 +263,7 @@ def _classify_task(
         )
 
     additional = [
-        _property_gate_credentials(job, list(group))
+        _property_gate_credentials(job, list(group), table)
         for group in rule.additional_credentials
     ]
     if any(not group for group in additional):
@@ -287,12 +276,14 @@ def _classify_task(
         task=task.task,
         lane=rule.lane,
         credential_required=rule.credential,
-        credential_alternates=_property_gate_credentials(job, list(rule.alternates)),
+        credential_alternates=_property_gate_credentials(
+            job, list(rule.alternates), table
+        ),
         additional_credentials_required=additional,
         specialty_required=rule.specialty,
         epa_608_type_required=(
             (task.refrigerant_equipment_class or "universal")
-            if rule.credential == "epa-section-608"
+            if rule.credential == dyn.epa_608_credential
             else None
         ),
         reasons=[rule.note] if rule.note else [],
@@ -338,7 +329,7 @@ def classify(job: JobIntake, table: RuleTable | None = None) -> Classification:
             ],
         )
 
-    if job.property_type not in _KNOWN_PROPERTY_TYPES:
+    if job.property_type not in table.dynamic_rules.known_property_types:
         return Classification(
             job_id=job.job_id,
             jurisdiction=job.jurisdiction,
@@ -376,14 +367,17 @@ def classify(job: JobIntake, table: RuleTable | None = None) -> Classification:
             TaskClassification(
                 task="asbestos-abatement-assessment",
                 lane=Lane.LICENSED,
-                credential_required="co-asbestos-abatement",
+                credential_required=table.dynamic_rules.asbestos_credential,
                 reasons=[
                     "suspect asbestos material: Colorado Regulation No. 8 "
                     "certified inspection/abatement lane"
                 ],
             )
         )
-    if job.year_built is not None and job.year_built < 1978:
+    if (
+        job.year_built is not None
+        and job.year_built < table.dynamic_rules.lead_pre_1978_year
+    ):
         if (
             paint_interior_total > lead.get("pre_1978_interior_sqft_over", 6)
             or paint_exterior_total > lead.get("pre_1978_exterior_sqft_over", 20)
@@ -413,7 +407,7 @@ def classify(job: JobIntake, table: RuleTable | None = None) -> Classification:
             if cred not in credentials:
                 credentials.append(cred)
     if any(f.startswith("lead-rrp") for f in overlay_flags):
-        credentials.append("epa-rrp-firm")
+        credentials.append(table.dynamic_rules.rrp_credential)
 
     if any(tc.lane == Lane.BLOCKED for tc in tasks):
         lane = Lane.BLOCKED
@@ -439,62 +433,160 @@ def classify(job: JobIntake, table: RuleTable | None = None) -> Classification:
     )
 
 
+@dataclass(frozen=True)
+class _Problem:
+    """One eligibility problem. Suspension is decided by the
+    structured `suspends` flag, never by matching message text."""
+
+    code: str
+    message: str
+    suspends: bool = False
+
+
 def _fresh(last_verified_on: date | None, today: date, interval_days: int) -> bool:
+    # Lower bound matters: a future-dated verification is invalid
+    # evidence, not fresh evidence.
     return (
         last_verified_on is not None
-        and (today - last_verified_on).days <= interval_days
+        and 0 <= (today - last_verified_on).days <= interval_days
     )
+
+
+def _freshness_problem(
+    label: str,
+    last_verified_on: date | None,
+    today: date,
+    interval_days: int,
+    *,
+    suspends: bool,
+) -> _Problem | None:
+    if last_verified_on is not None and last_verified_on > today:
+        return _Problem(
+            "future_dated_verification",
+            f"{label}: verification dated in the future "
+            f"({last_verified_on.isoformat()}), suspended until rechecked",
+            suspends=suspends,
+        )
+    if not _fresh(last_verified_on, today, interval_days):
+        return _Problem(
+            "stale_verification",
+            f"{label}: verification stale "
+            f"(monthly recheck due), suspended until rechecked",
+            suspends=suspends,
+        )
+    return None
 
 
 def _credential_state(
     cred: Credential, today: date, interval_days: int
-) -> tuple[bool, list[str]]:
+) -> tuple[bool, list[_Problem]]:
     """(usable, problems). Suspension causes are immediate."""
-    problems: list[str] = []
+    problems: list[_Problem] = []
     # Evidence completeness: a credential without license number,
     # expiration, or supervisor of record is not verified evidence,
     # whatever its status field claims.
     if not (cred.license_number and cred.license_number.strip()):
-        problems.append(f"{cred.credential}: no license number on file")
+        problems.append(
+            _Problem(
+                "missing_license_number",
+                f"{cred.credential}: no license number on file",
+            )
+        )
     if cred.expires_on is None:
-        problems.append(f"{cred.credential}: no expiration date on file")
+        problems.append(
+            _Problem(
+                "missing_expiration",
+                f"{cred.credential}: no expiration date on file",
+            )
+        )
     if not (cred.supervisor_of_record and cred.supervisor_of_record.strip()):
-        problems.append(f"{cred.credential}: no supervisor of record on file")
+        problems.append(
+            _Problem(
+                "missing_supervisor",
+                f"{cred.credential}: no supervisor of record on file",
+            )
+        )
     if cred.supervisor_departed:
-        problems.append(f"{cred.credential}: supervisor departed, suspended")
+        problems.append(
+            _Problem(
+                "supervisor_departed",
+                f"{cred.credential}: supervisor departed, suspended",
+                suspends=True,
+            )
+        )
     if cred.status == VerificationStatus.REVOKED:
-        problems.append(f"{cred.credential}: revoked")
+        problems.append(
+            _Problem("revoked", f"{cred.credential}: revoked", suspends=True)
+        )
     elif cred.status == VerificationStatus.EXPIRED or (
         cred.expires_on is not None and cred.expires_on < today
     ):
-        problems.append(f"{cred.credential}: expired, suspended")
-    elif cred.status != VerificationStatus.VERIFIED:
-        problems.append(f"{cred.credential}: not verified")
-    elif not _fresh(cred.last_verified_on, today, interval_days):
         problems.append(
-            f"{cred.credential}: verification stale "
-            f"(monthly recheck due), suspended until rechecked"
+            _Problem("expired", f"{cred.credential}: expired, suspended", suspends=True)
         )
+    elif cred.status != VerificationStatus.VERIFIED:
+        problems.append(_Problem("not_verified", f"{cred.credential}: not verified"))
+    else:
+        freshness = _freshness_problem(
+            cred.credential,
+            cred.last_verified_on,
+            today,
+            interval_days,
+            suspends=True,
+        )
+        if freshness:
+            problems.append(freshness)
     return (not problems, problems)
 
 
 def _insurance_problems(
     provider: Provider, table: RuleTable, today: date, *, floor_required: bool
-) -> list[str]:
+) -> list[_Problem]:
     ins = provider.insurance
     if ins is None:
-        return ["no insurance on file"]
-    problems: list[str] = []
+        return [_Problem("insurance_missing", "no insurance on file")]
+    problems: list[_Problem] = []
+    # Expiry evidence is required like any credential: a certificate
+    # with no expiration date on file cannot pass, floor or not.
+    if ins.expires_on is None:
+        problems.append(
+            _Problem(
+                "insurance_missing_expiration",
+                "insurance: no expiration date on file",
+            )
+        )
     if ins.status == VerificationStatus.EXPIRED or (
         ins.expires_on is not None and ins.expires_on < today
     ):
-        problems.append("insurance certificate expired, suspended")
+        problems.append(
+            _Problem(
+                "insurance_expired",
+                "insurance certificate expired, suspended",
+                suspends=True,
+            )
+        )
     elif ins.status != VerificationStatus.VERIFIED:
-        problems.append("insurance not verified")
-    elif not _fresh(
-        ins.last_verified_on, today, table.verification.recheck_interval_days
-    ):
-        problems.append("insurance verification stale (monthly recheck due)")
+        problems.append(_Problem("insurance_not_verified", "insurance not verified"))
+    else:
+        freshness = _freshness_problem(
+            "insurance",
+            ins.last_verified_on,
+            today,
+            table.verification.recheck_interval_days,
+            suspends=False,
+        )
+        if freshness:
+            # Insurance staleness/future-dating needs recheck; only an
+            # expired certificate suspends (existing policy).
+            if freshness.code == "future_dated_verification":
+                message = (
+                    "insurance: verification dated in the future "
+                    f"({ins.last_verified_on.isoformat() if ins.last_verified_on else 'unknown'}), "
+                    "recheck required"
+                )
+            else:
+                message = "insurance verification stale (monthly recheck due)"
+            problems.append(_Problem(freshness.code, message))
     if floor_required:
         floor = table.insurance_floor
         if (
@@ -503,7 +595,12 @@ def _insurance_problems(
             or ins.general_liability_aggregate_cents
             < floor.general_liability_aggregate_cents
         ):
-            problems.append("general liability below Denver floor ($1M/$2M)")
+            problems.append(
+                _Problem(
+                    "insurance_below_floor",
+                    "general liability below Denver floor ($1M/$2M)",
+                )
+            )
         wc_ok = (
             ins.workers_comp_per_occurrence_cents
             >= floor.workers_comp_per_occurrence_cents
@@ -512,7 +609,10 @@ def _insurance_problems(
         rejection_ok = ins.workers_comp_rejection_valid and not ins.has_employees
         if not (wc_ok or rejection_ok):
             problems.append(
-                "workers comp below floor and no valid no-employee rejection"
+                _Problem(
+                    "workers_comp_below_floor",
+                    "workers comp below floor and no valid no-employee rejection",
+                )
             )
     return problems
 
@@ -552,7 +652,10 @@ def evaluate(
         if not provider.scope_attestation:
             reasons.append("no scope attestation to decline permit/trade work")
         reasons.extend(
-            _insurance_problems(provider, table, today, floor_required=False)
+            problem.message
+            for problem in _insurance_problems(
+                provider, table, today, floor_required=False
+            )
         )
         if provider.insurance and provider.insurance.last_verified_on:
             summary.append(
@@ -585,34 +688,44 @@ def evaluate(
         for group in tc.additional_credentials_required:
             if group:
                 required.append((group[0], list(group[1:]), None, None))
-    if "epa-rrp-firm" in classification.credentials_required and not any(
-        r[0] == "epa-rrp-firm" for r in required
+    rrp_credential = table.dynamic_rules.rrp_credential
+    epa_608_credential = table.dynamic_rules.epa_608_credential
+    if rrp_credential in classification.credentials_required and not any(
+        r[0] == rrp_credential for r in required
     ):
-        required.append(("epa-rrp-firm", [], None, None))
+        required.append((rrp_credential, [], None, None))
 
-    suspended = False
+    problems: list[_Problem] = []
     for credential, alternates, specialty, epa_608_type in required:
         matched = False
+        slot_problems: list[_Problem] = []
         for candidate in [credential, *alternates]:
             for cred in provider.credentials:
                 if cred.credential != candidate:
                     continue
                 if specialty and cred.specialty != specialty:
                     continue
-                usable, problems = _credential_state(cred, today, interval)
-                if candidate == "epa-section-608" and epa_608_type:
+                usable, cred_problems = _credential_state(cred, today, interval)
+                if candidate == epa_608_credential and epa_608_type:
                     if cred.epa_608_type not in (epa_608_type, "universal"):
-                        problems.append(
-                            "epa-section-608: certification type "
-                            f"{cred.epa_608_type or 'not on file'} does not "
-                            f"cover {epa_608_type} equipment"
+                        cred_problems.append(
+                            _Problem(
+                                "epa_608_type_mismatch",
+                                f"{epa_608_credential}: certification type "
+                                f"{cred.epa_608_type or 'not on file'} does not "
+                                f"cover {epa_608_type} equipment",
+                            )
                         )
                         usable = False
-                if candidate == "epa-rrp-firm" and not (
+                if candidate == rrp_credential and not (
                     cred.certified_renovator and cred.certified_renovator.strip()
                 ):
-                    problems.append(
-                        "epa-rrp-firm: no certified renovator of record on file"
+                    cred_problems.append(
+                        _Problem(
+                            "missing_certified_renovator",
+                            f"{rrp_credential}: no certified renovator of "
+                            "record on file",
+                        )
                     )
                     usable = False
                 if usable:
@@ -627,28 +740,40 @@ def evaluate(
                         )
                         + (
                             f", EPA 608 {cred.epa_608_type}"
-                            if candidate == "epa-section-608" and cred.epa_608_type
+                            if candidate == epa_608_credential and cred.epa_608_type
                             else ""
                         )
                         + (
                             f", certified renovator {cred.certified_renovator}"
-                            if candidate == "epa-rrp-firm" and cred.certified_renovator
+                            if candidate == rrp_credential and cred.certified_renovator
                             else ""
                         )
                     )
                 else:
-                    reasons.extend(problems)
-                    if any("suspended" in p or "revoked" in p for p in problems):
-                        suspended = True
-        if not matched:
-            label = credential + (f" ({specialty})" if specialty else "")
-            if not any(label.split(" (")[0] in r for r in reasons):
-                reasons.append(f"missing verified credential: {label}")
+                    slot_problems.extend(cred_problems)
+        # Duplicate-credential decision: one usable copy satisfies
+        # the slot; an expired or stale duplicate beside it does not
+        # suspend. Problems surface only when no copy satisfies.
+        if matched:
+            continue
+        problems.extend(slot_problems)
+        label = credential + (f" ({specialty})" if specialty else "")
+        if not any(credential in problem.message for problem in slot_problems):
+            problems.append(
+                _Problem(
+                    "missing_credential",
+                    f"missing verified credential: {label}",
+                )
+            )
 
-    ins_problems = _insurance_problems(provider, table, today, floor_required=True)
-    reasons.extend(ins_problems)
-    if any("suspended" in p for p in ins_problems):
-        suspended = True
+    problems.extend(_insurance_problems(provider, table, today, floor_required=True))
+    # Dedupe identical messages, preserving order.
+    seen: set[str] = set()
+    for problem in problems:
+        if problem.message not in seen:
+            seen.add(problem.message)
+            reasons.append(problem.message)
+    suspended = any(problem.suspends for problem in problems)
     if provider.insurance and provider.insurance.last_verified_on:
         summary.append(
             f"insurance verified {provider.insurance.last_verified_on.isoformat()}"
@@ -670,20 +795,25 @@ def evaluate(
 
 class AuditStore:
     """Append-only audit log: the product's legal spine. Records are
-    never updated or deleted through this interface."""
+    never updated or deleted through this interface, and every
+    record crossing it in either direction is a deep copy, so no
+    caller-held reference can mutate stored history."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._records: list[AuditRecord] = []
 
     def append(self, record: AuditRecord) -> AuditRecord:
+        stored = record.model_copy(deep=True)
         with self._lock:
-            self._records.append(record)
-        return record
+            self._records.append(stored)
+        return stored.model_copy(deep=True)
 
     def list(self, *, org_id: str | None = None, limit: int = 100) -> list[AuditRecord]:
+        if limit <= 0:
+            return []
         with self._lock:
-            records = list(self._records)
+            records = [r.model_copy(deep=True) for r in self._records]
         if org_id is not None:
             records = [r for r in records if r.org_id == org_id]
         return records[-limit:]

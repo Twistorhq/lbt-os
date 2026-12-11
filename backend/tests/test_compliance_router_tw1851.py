@@ -621,3 +621,186 @@ def test_small_exempt_lane_requires_size_limit_fact():
             job([JobTask(task=task, within_exempt_size_limits=False)]), TABLE
         )
         assert c.lane == Lane.LICENSED, task
+
+
+# --- Rosa HOLD fix round: probe cases ---
+
+
+def test_future_dated_credential_verification_not_eligible():
+    # Probe: last_verified_on +10y passed freshness, ELIGIBLE.
+    c = service.classify(job(["electrical-line-voltage"]), TABLE)
+    for days in (1, 3650):
+        p = provider(
+            credentials=[
+                credential(
+                    "co-electrical-license",
+                    last_verified_on=TODAY + timedelta(days=days),
+                )
+            ]
+        )
+        d = service.evaluate(p, c, TABLE, today=TODAY)
+        assert d.decision == Decision.SUSPENDED, days
+        assert any("future" in r for r in d.reasons), days
+
+
+def test_future_dated_insurance_verification_not_eligible():
+    c = service.classify(job(["electrical-line-voltage"]), TABLE)
+    p = provider(
+        credentials=[credential("co-electrical-license")],
+        insurance=insurance(last_verified_on=TODAY + timedelta(days=30)),
+    )
+    d = service.evaluate(p, c, TABLE, today=TODAY)
+    assert d.decision != Decision.ELIGIBLE
+    assert any("future" in r for r in d.reasons)
+    # Handyman lane too.
+    c = service.classify(job(["painting-decoration"]), TABLE)
+    d = service.evaluate(p, c, TABLE, today=TODAY)
+    assert d.decision == Decision.NEEDS_VERIFICATION
+
+
+def test_insurance_without_expiration_fails_licensed_floor():
+    # Probe: no expires_on passed the licensed floor.
+    c = service.classify(job(["electrical-line-voltage"]), TABLE)
+    p = provider(
+        credentials=[credential("co-electrical-license")],
+        insurance=insurance(expires_on=None),
+    )
+    d = service.evaluate(p, c, TABLE, today=TODAY)
+    assert d.decision != Decision.ELIGIBLE
+    assert any("insurance" in r and "expiration" in r for r in d.reasons)
+    # Expiry evidence is required in the handyman lane as well.
+    c = service.classify(job(["painting-decoration"]), TABLE)
+    d = service.evaluate(p, c, TABLE, today=TODAY)
+    assert d.decision == Decision.NEEDS_VERIFICATION
+
+
+def test_audit_records_immutable_through_references():
+    # Probe: decision flipped and evidence cleared in place via list().
+    store = service.AuditStore()
+    p = provider(credentials=[credential("co-electrical-license")])
+    result = service.route(
+        job(["electrical-line-voltage"]),
+        [p],
+        TABLE,
+        org_id="org-1",
+        today=TODAY,
+        store=store,
+    )
+    leaked = store.list(org_id="org-1")[0]
+    leaked.decisions[0].decision = Decision.BLOCKED
+    leaked.credential_evidence.clear()
+    leaked.job.tasks.clear()
+    leaked.classification.lane = Lane.BLOCKED
+    # Mutating the routing result must not reach the stored record.
+    result.decisions[0].decision = Decision.BLOCKED
+    result.classification.lane = Lane.BLOCKED
+    fresh = store.list(org_id="org-1")[0]
+    assert fresh.decisions[0].decision == Decision.ELIGIBLE
+    assert fresh.credential_evidence
+    assert fresh.job.tasks
+    assert fresh.classification.lane == Lane.LICENSED
+    # Mutating a record after append, and the append return value,
+    # must not reach stored history either.
+    record = fresh.model_copy(deep=True)
+    returned = store.append(record)
+    record.decisions[0].decision = Decision.BLOCKED
+    returned.decisions[0].decision = Decision.BLOCKED
+    assert store.list(org_id="org-1")[-1].decisions[0].decision == Decision.ELIGIBLE
+
+
+def test_audit_negative_and_zero_limit_return_empty():
+    store = service.AuditStore()
+    service.route(
+        job(["painting-decoration"]), [provider()], TABLE, today=TODAY, store=store
+    )
+    assert store.list(limit=0) == []
+    assert store.list(limit=-5) == []
+    assert len(store.list(limit=1)) == 1
+
+
+def test_duplicate_valid_credential_satisfies_despite_expired_copy():
+    # Decision: one usable copy satisfies the slot; an expired
+    # duplicate beside it does not suspend, either order.
+    c = service.classify(job(["electrical-line-voltage"]), TABLE)
+    valid = credential("co-electrical-license")
+    expired = credential(
+        "co-electrical-license",
+        license_number="LIC-OLD",
+        status=VerificationStatus.EXPIRED,
+        expires_on=TODAY - timedelta(days=1),
+    )
+    for creds in ([valid, expired], [expired, valid]):
+        d = service.evaluate(provider(credentials=creds), c, TABLE, today=TODAY)
+        assert d.decision == Decision.ELIGIBLE, creds
+    # Expired copies only: still suspended.
+    d = service.evaluate(provider(credentials=[expired]), c, TABLE, today=TODAY)
+    assert d.decision == Decision.SUSPENDED
+    # Valid alternate beside expired primary also satisfies.
+    c = service.classify(job(["water-heater-replacement"]), TABLE)
+    p = provider(
+        credentials=[
+            credential(
+                "co-plumbing-license",
+                status=VerificationStatus.EXPIRED,
+                expires_on=TODAY - timedelta(days=1),
+            ),
+            credential("denver-hvac-residential"),
+        ]
+    )
+    assert service.evaluate(p, c, TABLE, today=TODAY).decision == Decision.ELIGIBLE
+
+
+def test_suspension_by_structured_reason_not_message_text():
+    # A non-suspending problem whose message contains "suspended"
+    # (via the credential name in the table data) must not suspend.
+    raw = TABLE.model_dump(mode="json")
+    for cls in raw["licensed_classes"]:
+        if cls["credential"] == "co-electrical-license":
+            cls["credential"] = "suspended-electrical-license"
+    for rule in raw["task_rules"]:
+        if rule.get("credential") == "co-electrical-license":
+            rule["credential"] = "suspended-electrical-license"
+    table = load_table_from_dict(raw)
+    c = service.classify(job(["electrical-line-voltage"]), table)
+    p = provider(
+        credentials=[credential("suspended-electrical-license", license_number=None)]
+    )
+    d = service.evaluate(p, c, table, today=TODAY)
+    assert any("suspended" in r for r in d.reasons)
+    assert d.decision == Decision.NEEDS_VERIFICATION
+
+
+def test_dynamic_thresholds_and_credentials_come_from_rule_data():
+    raw = TABLE.model_dump(mode="json")
+    raw["dynamic_rules"]["drywall_exempt_max_sqft"] = 10
+    raw["dynamic_rules"]["demolition_class_b_max_height_ft"] = 10
+    raw["dynamic_rules"]["refrigeration_class_b_max_tons"] = 2
+    raw["dynamic_rules"]["structural_residential_credential"] = (
+        "building-contractor-class-b"
+    )
+    table = load_table_from_dict(raw)
+    c = service.classify(
+        job(
+            [
+                JobTask(
+                    task="drywall-repair-small",
+                    drywall_sqft=20,
+                    fire_rated_assembly=False,
+                )
+            ]
+        ),
+        table,
+    )
+    assert c.lane == Lane.LICENSED
+    c = service.classify(job(["demolition"], building_height_ft=20), table)
+    assert c.tasks[0].credential_required == "denver-demolition-class-a"
+    c = service.classify(
+        job([JobTask(task="refrigeration-system", system_tons=3)]), table
+    )
+    assert c.tasks[0].credential_required == "denver-refrigeration-class-a"
+    c = service.classify(job(["structural-work"]), table)
+    assert c.tasks[0].credential_required == "building-contractor-class-b"
+    # Unknown dynamic credential names are refused at load.
+    raw["dynamic_rules"]["asbestos_credential"] = "not-a-credential"
+    with pytest.raises(RuleTableError):
+        load_table_from_dict(raw)
