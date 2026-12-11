@@ -44,6 +44,15 @@ class TaskRule(BaseModel):
     lane: Lane
     credential: str | None = None
     alternates: list[str] = Field(default_factory=list)
+    # Each inner list is one additional credential that must ALSO be
+    # held; entries inside a group are alternates for that slot. This
+    # is how e.g. refrigerant work encodes EPA 608 plus the mechanical
+    # license, as data, never as a note.
+    additional_credentials: list[list[str]] = Field(default_factory=list)
+    # Dynamic rules resolve their exact credential from job facts
+    # (building type/height, property type); missing facts block or
+    # escalate to the broadest class, never default downward.
+    dynamic: bool = False
     specialty: str | None = None
     note: str = ""
     source: str = ""
@@ -105,6 +114,14 @@ class JobTask(BaseModel):
     suspect_asbestos: bool = False
     landmark_or_hazardous_glass: bool = False
     disconnects_gas_or_flue_or_refrigerant: bool = False
+    # Refrigeration/HVAC scope: tons decides Class B eligibility.
+    system_tons: float | None = None
+    # EPA 608 equipment class: type-i | type-ii | type-iii. Missing
+    # means only a universal certification satisfies the slot.
+    refrigerant_equipment_class: str | None = None
+    # Small accessory structure / fence / deck exempt lane: True only
+    # when within DCBC 130.3 size limits; unknown blocks.
+    within_exempt_size_limits: bool | None = None
 
 
 class JobIntake(BaseModel):
@@ -112,6 +129,15 @@ class JobIntake(BaseModel):
     jurisdiction: str = "denver-co"
     property_type: str  # one-two-family | townhouse | multifamily | commercial
     year_built: int | None = None
+    # Anti-splitting scope: one intake is one property/project, and
+    # thresholds aggregate across its tasks. IDs pin that scope in
+    # the audit record.
+    property_id: str | None = None
+    project_id: str | None = None
+    # Building facts the structural/demolition class follows.
+    building_height_ft: float | None = None
+    highest_floor_ft: float | None = None
+    high_rise: bool | None = None
     tasks: list[JobTask]
     # Free text scanned for hard-blocked language (deductible waiver).
     description: str = ""
@@ -126,6 +152,10 @@ class Credential(BaseModel):
     supervisor_of_record: str | None = None
     supervisor_departed: bool = False
     last_verified_on: date | None = None
+    # EPA Section 608 only: type-i | type-ii | type-iii | universal.
+    epa_608_type: str | None = None
+    # EPA RRP firm only: name of the certified renovator of record.
+    certified_renovator: str | None = None
 
 
 class Insurance(BaseModel):
@@ -155,7 +185,12 @@ class TaskClassification(BaseModel):
     lane: Lane
     credential_required: str | None = None
     credential_alternates: list[str] = Field(default_factory=list)
+    # Additional credential slots that must also be held; each inner
+    # list is alternates for one slot.
+    additional_credentials_required: list[list[str]] = Field(default_factory=list)
     specialty_required: str | None = None
+    # EPA 608 type the equipment demands, when refrigerant work.
+    epa_608_type_required: str | None = None
     reasons: list[str] = Field(default_factory=list)
 
 

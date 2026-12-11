@@ -63,3 +63,45 @@ unconfirmed), persistence wiring to the audit table.
 Angela gate before any merge word is asked. Rosa review on the
 branch. Colorado counsel review and payment-shape decision before
 launch, per Angela's open items.
+
+## Angela HOLD fix round (Dec 11, 2026)
+
+All seven probe-confirmed holds fixed, each with a probe-case test;
+39/39 tests green, ruff check and format clean. Rule table bumped
+to 1.1.0-angela-2026-12-11.
+
+1. Structural class follows building type/height (C residential,
+   B2/B/A by high-rise status and highest floor); unknown building
+   facts on multifamily/commercial block. No default Class C.
+2. Demolition: Class B only at 30 ft or less; over 30 ft or height
+   unknown requires Class A.
+3. Refrigerant circuit encodes the mechanical license as an
+   additional-required credential slot in the rule data
+   (additional_credentials), property-gated, not a note.
+4. Anti-splitting aggregation per property/project: drywall sq ft
+   and paint disturbance aggregate across the intake's tasks
+   (20+20 drywall and 4+4 pre-1978 paint probes now licensed/RRP).
+5. Unknown year built with window replacement or painted-surface
+   demolition blocks (lead ambiguity), including in mixed jobs.
+6. HVAC-residential property-gated (multifamily/commercial block);
+   residential-only credentials are stripped from alternates and
+   additional slots on non-residential property.
+7. Credential evidence requires license number, expiration, and
+   supervisor of record; EPA 608 type modeled and matched to
+   equipment class (universal satisfies any, unknown equipment
+   requires universal); RRP certified renovator of record required.
+
+Completeness nits addressed where the table names the credential:
+new dishwasher/water softener/backflow/new fixture location
+(plumbing), boiler, refrigeration system (Class B residential
+5 tons or less, else A), HVAC commercial, low-voltage access/signal,
+specialty siding/masonry/concrete-foundations/fence/deck/insulation,
+small accessory/fence/deck exempt lane gated on the 130.3
+size-limit fact (unknown blocks, over limits licensed specialty).
+Asbestos suspect material now routes to the licensed Colorado
+Regulation No. 8 certified inspection/abatement lane instead of
+blocking every lane; handyman routing stays blocked.
+
+Ready for Angela re-gate, then Rosa. Nothing deployed, no merge
+word asked. Colorado counsel and payment-shape decisions remain
+pre-launch.

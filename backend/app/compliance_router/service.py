@@ -48,8 +48,34 @@ _DEDUCTIBLE_WAIVER = re.compile(
 )
 
 
+_RESIDENTIAL = ("one-two-family", "townhouse")
+_KNOWN_PROPERTY_TYPES = (*_RESIDENTIAL, "multifamily", "commercial")
+# Credentials whose scope is residential-only; never an alternate or
+# additional slot on multifamily/commercial property.
+_RESIDENTIAL_ONLY_CREDENTIALS = (
+    "denver-hvac-residential",
+    "denver-refrigeration-class-b",
+)
+# Commercial-only mechanical scope; never satisfies a residential slot.
+_COMMERCIAL_ONLY_CREDENTIALS = ("denver-hv-class-a",)
+
+
+def _property_gate_credentials(job: JobIntake, credentials: list[str]) -> list[str]:
+    if job.property_type in _RESIDENTIAL:
+        return [c for c in credentials if c not in _COMMERCIAL_ONLY_CREDENTIALS]
+    return [c for c in credentials if c not in _RESIDENTIAL_ONLY_CREDENTIALS]
+
+
+def _blocked(task: JobTask, reason: str) -> TaskClassification:
+    return TaskClassification(task=task.task, lane=Lane.BLOCKED, reasons=[reason])
+
+
 def _classify_task(
-    job: JobIntake, task: JobTask, table: RuleTable
+    job: JobIntake,
+    task: JobTask,
+    table: RuleTable,
+    *,
+    drywall_total_sqft: float = 0,
 ) -> TaskClassification:
     rule = table.rule_for(task.task)
     if rule is None:
@@ -68,14 +94,25 @@ def _classify_task(
                 lane=Lane.BLOCKED,
                 reasons=["drywall area / fire-rated assembly unknown: human review"],
             )
-        if task.drywall_sqft > 32 or task.fire_rated_assembly:
+        # Anti-splitting: scope aggregates per property/project, so
+        # two 20 sq ft pieces are 40 sq ft of permit work, not two
+        # exempt repairs.
+        if (
+            drywall_total_sqft > 32
+            or task.drywall_sqft > 32
+            or task.fire_rated_assembly
+        ):
             over = table.rule_for("drywall-over-32sqft")
             return TaskClassification(
                 task=task.task,
                 lane=Lane.LICENSED,
                 credential_required=over.credential if over else None,
                 specialty_required=over.specialty if over else None,
-                reasons=["drywall over 32 sq ft or fire-rated assembly: permit work"],
+                reasons=[
+                    "drywall over 32 sq ft aggregated per property/project "
+                    f"({drywall_total_sqft:g} sq ft total) or fire-rated "
+                    "assembly: permit work"
+                ],
             )
     if task.task == "window-door-same-size" and task.landmark_or_hazardous_glass:
         return TaskClassification(
@@ -88,6 +125,13 @@ def _classify_task(
     if task.task == "mechanical-like-for-like-repair" and (
         task.disconnects_gas_or_flue_or_refrigerant
     ):
+        if job.property_type not in _RESIDENTIAL:
+            return _blocked(
+                task,
+                "disconnecting gas/flue/refrigerant line on "
+                f"{job.property_type} property: residential credential "
+                "does not cover it, human review for exact mechanical class",
+            )
         return TaskClassification(
             task=task.task,
             lane=Lane.LICENSED,
@@ -106,12 +150,151 @@ def _classify_task(
             ],
         )
 
+    # Dynamic classes follow building facts; missing facts block or
+    # escalate to the broadest class, never default downward.
+    if task.task == "structural-work":
+        if job.property_type in _RESIDENTIAL:
+            return TaskClassification(
+                task=task.task,
+                lane=Lane.LICENSED,
+                credential_required="building-contractor-class-c",
+                credential_alternates=[
+                    "building-contractor-class-b",
+                    "general-contractor-class-a",
+                ],
+                reasons=["structural work, one/two-family or townhouse: Class C scope"],
+            )
+        if job.high_rise is True:
+            credential, alternates = "general-contractor-class-a", []
+        elif job.high_rise is False and job.highest_floor_ft is not None:
+            if job.highest_floor_ft <= 30:
+                credential = "building-contractor-class-b2"
+                alternates = [
+                    "building-contractor-class-b",
+                    "general-contractor-class-a",
+                ]
+            else:
+                credential = "building-contractor-class-b"
+                alternates = ["general-contractor-class-a"]
+        else:
+            return _blocked(
+                task,
+                "structural work on multifamily/commercial property with "
+                "high-rise status or highest-floor height unknown: class "
+                "cannot be named, human review",
+            )
+        return TaskClassification(
+            task=task.task,
+            lane=Lane.LICENSED,
+            credential_required=credential,
+            credential_alternates=alternates,
+            reasons=[
+                f"structural work class follows building type/height: {credential}"
+            ],
+        )
+    if task.task == "demolition":
+        if job.building_height_ft is not None and job.building_height_ft <= 30:
+            credential = "denver-demolition-class-b"
+            alternates = ["denver-demolition-class-a"]
+            reason = "demolition 30 ft or less: Class B scope"
+        elif job.building_height_ft is not None:
+            credential, alternates = "denver-demolition-class-a", []
+            reason = "demolition over 30 ft: Class A required"
+        else:
+            credential, alternates = "denver-demolition-class-a", []
+            reason = "demolition height unknown: Class A required, never default to B"
+        return TaskClassification(
+            task=task.task,
+            lane=Lane.LICENSED,
+            credential_required=credential,
+            credential_alternates=alternates,
+            reasons=[reason],
+        )
+    if task.task == "hvac-residential-system" and job.property_type not in _RESIDENTIAL:
+        return _blocked(
+            task,
+            f"HVAC residential credential does not cover {job.property_type} "
+            "property: human review for exact commercial mechanical class",
+        )
+    if task.task == "refrigeration-system":
+        if (
+            job.property_type in _RESIDENTIAL
+            and task.system_tons is not None
+            and task.system_tons <= 5
+        ):
+            credential = "denver-refrigeration-class-b"
+            alternates = ["denver-refrigeration-class-a"]
+            reason = "residential refrigeration 5 tons or less: Class B scope"
+        else:
+            credential, alternates = "denver-refrigeration-class-a", []
+            reason = (
+                "refrigeration beyond residential 5-ton scope or tons "
+                "unknown: Class A required"
+            )
+        return TaskClassification(
+            task=task.task,
+            lane=Lane.LICENSED,
+            credential_required=credential,
+            credential_alternates=alternates,
+            reasons=[reason],
+        )
+    if task.task in (
+        "small-accessory-structure",
+        "small-fence",
+        "small-deck",
+    ):
+        if task.within_exempt_size_limits is True:
+            return TaskClassification(
+                task=task.task,
+                lane=Lane.HANDYMAN,
+                reasons=["within DCBC 130.3 size limits: permit-exempt"],
+            )
+        if task.within_exempt_size_limits is False:
+            specialty = {
+                "small-accessory-structure": "non-structural-residential-remodel",
+                "small-fence": "fence",
+                "small-deck": "open-deck",
+            }[task.task]
+            if job.property_type not in _RESIDENTIAL:
+                return _blocked(
+                    task,
+                    "over exempt size limits on non-residential property: "
+                    "human review for exact building class",
+                )
+            return TaskClassification(
+                task=task.task,
+                lane=Lane.LICENSED,
+                credential_required="specialty-class-d",
+                specialty_required=specialty,
+                reasons=["over DCBC 130.3 exempt size limits: permit work"],
+            )
+        return _blocked(
+            task,
+            "exempt size-limit fact unknown: human review, never handyman by default",
+        )
+
+    additional = [
+        _property_gate_credentials(job, list(group))
+        for group in rule.additional_credentials
+    ]
+    if any(not group for group in additional):
+        return _blocked(
+            task,
+            "additional credential scope does not cover this property "
+            "type: human review",
+        )
     return TaskClassification(
         task=task.task,
         lane=rule.lane,
         credential_required=rule.credential,
-        credential_alternates=list(rule.alternates),
+        credential_alternates=_property_gate_credentials(job, list(rule.alternates)),
+        additional_credentials_required=additional,
         specialty_required=rule.specialty,
+        epa_608_type_required=(
+            (task.refrigerant_equipment_class or "universal")
+            if rule.credential == "epa-section-608"
+            else None
+        ),
         reasons=[rule.note] if rule.note else [],
     )
 
@@ -155,51 +338,91 @@ def classify(job: JobIntake, table: RuleTable | None = None) -> Classification:
             ],
         )
 
-    tasks = [_classify_task(job, task, table) for task in job.tasks]
+    if job.property_type not in _KNOWN_PROPERTY_TYPES:
+        return Classification(
+            job_id=job.job_id,
+            jurisdiction=job.jurisdiction,
+            lane=Lane.BLOCKED,
+            tasks=[],
+            rule_table_version=table.version,
+            reasons=[
+                f"property type '{job.property_type}' unknown: scope "
+                "ambiguous, human review"
+            ],
+        )
+
+    # Anti-splitting: thresholds aggregate scope per property/project
+    # across the intake's tasks.
+    drywall_total = sum(
+        t.drywall_sqft or 0 for t in job.tasks if t.task == "drywall-repair-small"
+    )
+    tasks = [
+        _classify_task(job, task, table, drywall_total_sqft=drywall_total)
+        for task in job.tasks
+    ]
 
     # Overlays, applied even inside the exempt lane.
     lead = table.overlays.get("lead_rrp", {})
-    for task in job.tasks:
-        if task.suspect_asbestos:
-            overlay_flags.append("asbestos-suspect: handyman routing blocked")
-        if job.year_built is not None and job.year_built < 1978:
-            if (
-                task.paint_disturbance_interior_sqft
-                > lead.get("pre_1978_interior_sqft_over", 6)
-                or task.paint_disturbance_exterior_sqft
-                > lead.get("pre_1978_exterior_sqft_over", 20)
-                or task.window_replacement
-                or task.demolition_painted_surfaces
-            ):
-                overlay_flags.append("lead-rrp: EPA RRP-certified firm required")
-        elif job.year_built is None and (
-            task.paint_disturbance_interior_sqft > 0
-            or task.paint_disturbance_exterior_sqft > 0
+    paint_interior_total = sum(t.paint_disturbance_interior_sqft for t in job.tasks)
+    paint_exterior_total = sum(t.paint_disturbance_exterior_sqft for t in job.tasks)
+    window_or_painted_demo = any(
+        t.window_replacement or t.demolition_painted_surfaces for t in job.tasks
+    )
+    if any(t.suspect_asbestos for t in job.tasks):
+        overlay_flags.append(
+            "asbestos-suspect: licensed abatement route, handyman routing blocked"
+        )
+        tasks.append(
+            TaskClassification(
+                task="asbestos-abatement-assessment",
+                lane=Lane.LICENSED,
+                credential_required="co-asbestos-abatement",
+                reasons=[
+                    "suspect asbestos material: Colorado Regulation No. 8 "
+                    "certified inspection/abatement lane"
+                ],
+            )
+        )
+    if job.year_built is not None and job.year_built < 1978:
+        if (
+            paint_interior_total > lead.get("pre_1978_interior_sqft_over", 6)
+            or paint_exterior_total > lead.get("pre_1978_exterior_sqft_over", 20)
+            or window_or_painted_demo
         ):
             overlay_flags.append(
-                "lead-unknown: year built missing with paint disturbance"
+                "lead-rrp: EPA RRP-certified firm and certified renovator "
+                "required (paint disturbance aggregated per property/project)"
             )
+    elif job.year_built is None and (
+        paint_interior_total > 0 or paint_exterior_total > 0 or window_or_painted_demo
+    ):
+        overlay_flags.append(
+            "lead-unknown: year built missing with paint disturbance, "
+            "window replacement, or painted-surface demolition"
+        )
     if any(t.task == "roofing" for t in job.tasks):
         checklist = list(table.overlays.get("roofing_contract_checklist", []))
         overlay_flags.append("roofing-contract: Colorado checklist applies")
 
     credentials: list[str] = []
     for tc in tasks:
-        if tc.credential_required and tc.credential_required not in credentials:
-            credentials.append(tc.credential_required)
+        named = ([tc.credential_required] if tc.credential_required else []) + [
+            group[0] for group in tc.additional_credentials_required if group
+        ]
+        for cred in named:
+            if cred not in credentials:
+                credentials.append(cred)
     if any(f.startswith("lead-rrp") for f in overlay_flags):
         credentials.append("epa-rrp-firm")
 
-    if any(tc.lane == Lane.BLOCKED for tc in tasks) or any(
-        f.startswith("asbestos") for f in overlay_flags
-    ):
+    if any(tc.lane == Lane.BLOCKED for tc in tasks):
         lane = Lane.BLOCKED
-        reasons.append("blocked task or asbestos flag: human review")
-    elif any(tc.lane == Lane.LICENSED for tc in tasks) or credentials:
-        lane = Lane.LICENSED
+        reasons.append("blocked task: human review")
     elif any(f.startswith("lead-unknown") for f in overlay_flags):
         lane = Lane.BLOCKED
         reasons.append("lead status ambiguous: blocked, never handyman by default")
+    elif any(tc.lane == Lane.LICENSED for tc in tasks) or credentials:
+        lane = Lane.LICENSED
     else:
         lane = Lane.HANDYMAN
 
@@ -228,6 +451,15 @@ def _credential_state(
 ) -> tuple[bool, list[str]]:
     """(usable, problems). Suspension causes are immediate."""
     problems: list[str] = []
+    # Evidence completeness: a credential without license number,
+    # expiration, or supervisor of record is not verified evidence,
+    # whatever its status field claims.
+    if not (cred.license_number and cred.license_number.strip()):
+        problems.append(f"{cred.credential}: no license number on file")
+    if cred.expires_on is None:
+        problems.append(f"{cred.credential}: no expiration date on file")
+    if not (cred.supervisor_of_record and cred.supervisor_of_record.strip()):
+        problems.append(f"{cred.credential}: no supervisor of record on file")
     if cred.supervisor_departed:
         problems.append(f"{cred.credential}: supervisor departed, suspended")
     if cred.status == VerificationStatus.REVOKED:
@@ -338,7 +570,8 @@ def evaluate(
 
     # Licensed lane: every required credential, exact match. Specialty
     # Class D is approved per specialty. Alternates satisfy their task.
-    required: list[tuple[str, list[str], str | None]] = []
+    # (credential, alternates, specialty, epa_608_type_required)
+    required: list[tuple[str, list[str], str | None, str | None]] = []
     for tc in classification.tasks:
         if tc.credential_required:
             required.append(
@@ -346,15 +579,19 @@ def evaluate(
                     tc.credential_required,
                     tc.credential_alternates,
                     tc.specialty_required,
+                    tc.epa_608_type_required,
                 )
             )
+        for group in tc.additional_credentials_required:
+            if group:
+                required.append((group[0], list(group[1:]), None, None))
     if "epa-rrp-firm" in classification.credentials_required and not any(
         r[0] == "epa-rrp-firm" for r in required
     ):
-        required.append(("epa-rrp-firm", [], None))
+        required.append(("epa-rrp-firm", [], None, None))
 
     suspended = False
-    for credential, alternates, specialty in required:
+    for credential, alternates, specialty, epa_608_type in required:
         matched = False
         for candidate in [credential, *alternates]:
             for cred in provider.credentials:
@@ -363,6 +600,21 @@ def evaluate(
                 if specialty and cred.specialty != specialty:
                     continue
                 usable, problems = _credential_state(cred, today, interval)
+                if candidate == "epa-section-608" and epa_608_type:
+                    if cred.epa_608_type not in (epa_608_type, "universal"):
+                        problems.append(
+                            "epa-section-608: certification type "
+                            f"{cred.epa_608_type or 'not on file'} does not "
+                            f"cover {epa_608_type} equipment"
+                        )
+                        usable = False
+                if candidate == "epa-rrp-firm" and not (
+                    cred.certified_renovator and cred.certified_renovator.strip()
+                ):
+                    problems.append(
+                        "epa-rrp-firm: no certified renovator of record on file"
+                    )
+                    usable = False
                 if usable:
                     matched = True
                     summary.append(
@@ -371,6 +623,16 @@ def evaluate(
                         + (
                             f", supervisor {cred.supervisor_of_record}"
                             if cred.supervisor_of_record
+                            else ""
+                        )
+                        + (
+                            f", EPA 608 {cred.epa_608_type}"
+                            if candidate == "epa-section-608" and cred.epa_608_type
+                            else ""
+                        )
+                        + (
+                            f", certified renovator {cred.certified_renovator}"
+                            if candidate == "epa-rrp-firm" and cred.certified_renovator
                             else ""
                         )
                     )

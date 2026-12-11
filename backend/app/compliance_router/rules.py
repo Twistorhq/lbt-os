@@ -32,12 +32,21 @@ def validate_table(table: RuleTable) -> RuleTable:
             raise RuleTableError(f"duplicate task rule: {rule.task}")
         seen.add(rule.task)
         if rule.lane == Lane.LICENSED:
-            if not rule.credential:
+            if not rule.credential and not rule.dynamic:
                 raise RuleTableError(f"{rule.task}: licensed lane must name credential")
-            for cred in [rule.credential, *rule.alternates]:
+            named = ([rule.credential] if rule.credential else []) + rule.alternates
+            for group in rule.additional_credentials:
+                if not group:
+                    raise RuleTableError(
+                        f"{rule.task}: empty additional credential group"
+                    )
+                named.extend(group)
+            for cred in named:
                 if not table.known_credential(cred):
                     raise RuleTableError(f"{rule.task}: unknown credential {cred}")
-        if rule.lane == Lane.HANDYMAN and rule.credential:
+        if rule.lane == Lane.HANDYMAN and (
+            rule.credential or rule.additional_credentials
+        ):
             raise RuleTableError(f"{rule.task}: handyman lane must not name credential")
     if table.verification.recheck_interval_days <= 0:
         raise RuleTableError("recheck interval must be positive")

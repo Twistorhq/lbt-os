@@ -160,11 +160,17 @@ def test_lead_unknown_year_blocked():
     assert c.lane == Lane.BLOCKED
 
 
-def test_asbestos_flag_blocks():
+def test_asbestos_flag_routes_licensed_abatement_not_handyman():
     c = service.classify(
         job([JobTask(task="non-structural-repair", suspect_asbestos=True)]), TABLE
     )
-    assert c.lane == Lane.BLOCKED
+    assert c.lane == Lane.LICENSED
+    assert "co-asbestos-abatement" in c.credentials_required
+    # Handyman without the abatement credential is not eligible.
+    d = service.evaluate(provider(), c, TABLE, today=TODAY)
+    assert d.decision != Decision.ELIGIBLE
+    p = provider(credentials=[credential("co-asbestos-abatement")])
+    assert service.evaluate(p, c, TABLE, today=TODAY).decision == Decision.ELIGIBLE
 
 
 def test_roofing_checklist_and_deductible_waiver_block():
@@ -336,3 +342,282 @@ def test_rule_table_validation_refuses_bad_tables():
     )
     with pytest.raises(RuleTableError):
         load_table_from_dict(raw)
+
+
+# --- Angela HOLD fix round: probe cases ---
+
+
+def test_structural_class_follows_building_type_and_height():
+    # Probe: commercial defaulted to Class C. Now blocks without facts.
+    c = service.classify(job(["structural-work"], property_type="commercial"), TABLE)
+    assert c.lane == Lane.BLOCKED
+    c = service.classify(job(["structural-work"]), TABLE)
+    assert c.tasks[0].credential_required == "building-contractor-class-c"
+    c = service.classify(
+        job(
+            ["structural-work"],
+            property_type="commercial",
+            high_rise=False,
+            highest_floor_ft=20,
+        ),
+        TABLE,
+    )
+    assert c.tasks[0].credential_required == "building-contractor-class-b2"
+    c = service.classify(
+        job(
+            ["structural-work"],
+            property_type="multifamily",
+            high_rise=False,
+            highest_floor_ft=60,
+        ),
+        TABLE,
+    )
+    assert c.tasks[0].credential_required == "building-contractor-class-b"
+    c = service.classify(
+        job(["structural-work"], property_type="commercial", high_rise=True), TABLE
+    )
+    assert c.tasks[0].credential_required == "general-contractor-class-a"
+
+
+def test_demolition_unknown_height_requires_class_a():
+    c = service.classify(job(["demolition"]), TABLE)
+    assert c.tasks[0].credential_required == "denver-demolition-class-a"
+    c = service.classify(job(["demolition"], building_height_ft=20), TABLE)
+    assert c.tasks[0].credential_required == "denver-demolition-class-b"
+    assert "denver-demolition-class-a" in c.tasks[0].credential_alternates
+    c = service.classify(job(["demolition"], building_height_ft=45), TABLE)
+    assert c.tasks[0].credential_required == "denver-demolition-class-a"
+
+
+def test_refrigerant_requires_mechanical_license_as_additional_credential():
+    c = service.classify(
+        job(
+            [JobTask(task="refrigerant-circuit", refrigerant_equipment_class="type-ii")]
+        ),
+        TABLE,
+    )
+    assert c.lane == Lane.LICENSED
+    assert "epa-section-608" in c.credentials_required
+    assert c.tasks[0].additional_credentials_required
+    mechanical = c.tasks[0].additional_credentials_required[0]
+    assert "denver-refrigeration-class-b" in mechanical
+    assert "denver-hv-class-a" not in mechanical  # residential property
+    # EPA 608 alone is not eligible; mechanical license also required.
+    only_608 = provider(
+        credentials=[credential("epa-section-608", epa_608_type="type-ii")]
+    )
+    assert (
+        service.evaluate(only_608, c, TABLE, today=TODAY).decision != Decision.ELIGIBLE
+    )
+    both = provider(
+        credentials=[
+            credential("epa-section-608", epa_608_type="universal"),
+            credential("denver-hvac-residential"),
+        ]
+    )
+    assert service.evaluate(both, c, TABLE, today=TODAY).decision == Decision.ELIGIBLE
+    # Commercial property: residential mechanical credentials do not satisfy.
+    cc = service.classify(
+        job(["refrigerant-circuit"], property_type="commercial"), TABLE
+    )
+    mech = cc.tasks[0].additional_credentials_required[0]
+    assert "denver-hvac-residential" not in mech
+    assert "denver-refrigeration-class-b" not in mech
+    assert "denver-refrigeration-class-a" in mech
+
+
+def test_anti_splitting_drywall_aggregates_per_project():
+    # Probe: 20 + 20 sq ft routed handyman.
+    c = service.classify(
+        job(
+            [
+                JobTask(
+                    task="drywall-repair-small",
+                    drywall_sqft=20,
+                    fire_rated_assembly=False,
+                ),
+                JobTask(
+                    task="drywall-repair-small",
+                    drywall_sqft=20,
+                    fire_rated_assembly=False,
+                ),
+            ]
+        ),
+        TABLE,
+    )
+    assert c.lane == Lane.LICENSED
+    assert all(t.specialty_required == "drywall" for t in c.tasks)
+    c = service.classify(
+        job(
+            [
+                JobTask(
+                    task="drywall-repair-small",
+                    drywall_sqft=10,
+                    fire_rated_assembly=False,
+                ),
+                JobTask(
+                    task="drywall-repair-small",
+                    drywall_sqft=10,
+                    fire_rated_assembly=False,
+                ),
+            ]
+        ),
+        TABLE,
+    )
+    assert c.lane == Lane.HANDYMAN
+
+
+def test_anti_splitting_paint_disturbance_aggregates_for_rrp():
+    # Probe: 4 + 4 sq ft pre-1978 routed handyman without RRP.
+    c = service.classify(
+        job(
+            [
+                JobTask(task="painting-decoration", paint_disturbance_interior_sqft=4),
+                JobTask(task="painting-decoration", paint_disturbance_interior_sqft=4),
+            ],
+            year_built=1960,
+        ),
+        TABLE,
+    )
+    assert c.lane == Lane.LICENSED
+    assert "epa-rrp-firm" in c.credentials_required
+
+
+def test_unknown_year_window_or_painted_demolition_blocks():
+    # Probe: window replacement / painted demolition, year missing.
+    for task in (
+        JobTask(task="window-door-same-size", window_replacement=True),
+        JobTask(task="painting-decoration", demolition_painted_surfaces=True),
+    ):
+        c = service.classify(job([task], year_built=None), TABLE)
+        assert c.lane == Lane.BLOCKED, task
+
+
+def test_hvac_residential_property_gated():
+    c = service.classify(
+        job(["hvac-residential-system"], property_type="commercial"), TABLE
+    )
+    assert c.lane == Lane.BLOCKED
+    c = service.classify(
+        job(["hvac-residential-system"], property_type="multifamily"), TABLE
+    )
+    assert c.lane == Lane.BLOCKED
+    c = service.classify(job(["hvac-residential-system"]), TABLE)
+    assert c.tasks[0].credential_required == "denver-hvac-residential"
+    # Residential alternate does not leak onto commercial water heater.
+    c = service.classify(
+        job(["water-heater-replacement"], property_type="commercial"), TABLE
+    )
+    assert "denver-hvac-residential" not in c.tasks[0].credential_alternates
+
+
+def test_credential_evidence_completeness_required():
+    c = service.classify(job(["electrical-line-voltage"]), TABLE)
+    for missing in (
+        dict(license_number=None),
+        dict(license_number="  "),
+        dict(expires_on=None),
+        dict(supervisor_of_record=None),
+    ):
+        p = provider(credentials=[credential("co-electrical-license", **missing)])
+        d = service.evaluate(p, c, TABLE, today=TODAY)
+        assert d.decision != Decision.ELIGIBLE, missing
+
+
+def test_epa_608_type_and_rrp_renovator_modeled():
+    c = service.classify(
+        job(
+            [
+                JobTask(
+                    task="refrigerant-circuit", refrigerant_equipment_class="type-iii"
+                )
+            ]
+        ),
+        TABLE,
+    )
+    wrong_type = provider(
+        credentials=[
+            credential("epa-section-608", epa_608_type="type-i"),
+            credential("denver-refrigeration-class-b"),
+        ]
+    )
+    d = service.evaluate(wrong_type, c, TABLE, today=TODAY)
+    assert d.decision != Decision.ELIGIBLE
+    assert any("608" in r for r in d.reasons)
+    no_type = provider(
+        credentials=[
+            credential("epa-section-608"),
+            credential("denver-refrigeration-class-b"),
+        ]
+    )
+    assert (
+        service.evaluate(no_type, c, TABLE, today=TODAY).decision != Decision.ELIGIBLE
+    )
+
+    c = service.classify(
+        job(
+            [JobTask(task="painting-decoration", paint_disturbance_interior_sqft=10)],
+            year_built=1960,
+        ),
+        TABLE,
+    )
+    no_renovator = provider(credentials=[credential("epa-rrp-firm")])
+    d = service.evaluate(no_renovator, c, TABLE, today=TODAY)
+    assert d.decision != Decision.ELIGIBLE
+    assert any("certified renovator" in r for r in d.reasons)
+    with_renovator = provider(
+        credentials=[credential("epa-rrp-firm", certified_renovator="Rae Renovator")]
+    )
+    assert (
+        service.evaluate(with_renovator, c, TABLE, today=TODAY).decision
+        == Decision.ELIGIBLE
+    )
+
+
+def test_completeness_tasks_name_exact_credential():
+    cases = {
+        "new-dishwasher-install": "co-plumbing-license",
+        "water-softener-new": "co-plumbing-license",
+        "backflow-preventer": "co-plumbing-license",
+        "new-fixture-location": "co-plumbing-license",
+        "boiler": "denver-boilermaker",
+        "low-voltage-access-control": "denver-access-control",
+        "low-voltage-signal": "denver-electrical-signal",
+        "hvac-commercial-system": "denver-hv-class-a",
+    }
+    for task, cred in cases.items():
+        c = service.classify(job([task]), TABLE)
+        assert c.lane == Lane.LICENSED, task
+        assert c.tasks[0].credential_required == cred, task
+    for task, specialty in {
+        "siding": "siding",
+        "masonry": "masonry",
+        "concrete-foundations": "concrete-foundations",
+        "fence": "fence",
+        "deck": "open-deck",
+        "insulation": "insulation",
+    }.items():
+        c = service.classify(job([task]), TABLE)
+        assert c.tasks[0].credential_required == "specialty-class-d", task
+        assert c.tasks[0].specialty_required == specialty, task
+    # Refrigeration system: Class B only residential <= 5 tons.
+    c = service.classify(
+        job([JobTask(task="refrigeration-system", system_tons=3)]), TABLE
+    )
+    assert c.tasks[0].credential_required == "denver-refrigeration-class-b"
+    c = service.classify(job(["refrigeration-system"]), TABLE)
+    assert c.tasks[0].credential_required == "denver-refrigeration-class-a"
+
+
+def test_small_exempt_lane_requires_size_limit_fact():
+    for task in ("small-accessory-structure", "small-fence", "small-deck"):
+        c = service.classify(job([task]), TABLE)
+        assert c.lane == Lane.BLOCKED, task
+        c = service.classify(
+            job([JobTask(task=task, within_exempt_size_limits=True)]), TABLE
+        )
+        assert c.lane == Lane.HANDYMAN, task
+        c = service.classify(
+            job([JobTask(task=task, within_exempt_size_limits=False)]), TABLE
+        )
+        assert c.lane == Lane.LICENSED, task
