@@ -4,6 +4,7 @@ import { fill, getStrings } from './strings'
 import SocSearch from './SocSearch'
 import { useSocialTheme } from '../../lib/socialTheme'
 import './social.css'
+import { appPath } from '../../lib/appPath'
 
 export { initialsOf }
 
@@ -130,8 +131,8 @@ export default function SocShell({
   const dark = theme === 'dark'
 
   const navItems = [
-    { key: 'feed', label: s.feedTab, href: '/social', icon: ICONS.feed, current: true },
-    { key: 'video', label: s.videoTab, href: '/social/video', icon: ICONS.video },
+    { key: 'feed', label: s.feedTab, href: appPath('/social'), icon: ICONS.feed, current: true },
+    { key: 'video', label: s.videoTab, href: appPath('/social/video'), icon: ICONS.video },
     { key: 'nights', label: s.shellNavNights, href: '#soc-tonight', icon: ICONS.nights },
     { key: 'groups', label: s.groupsTitle, href: '#soc-groups', icon: ICONS.groups },
     { key: 'safety', label: s.shellNavSafety, href: '#soc-safety', icon: ICONS.safety },
@@ -141,7 +142,7 @@ export default function SocShell({
     <div className="soc-shell">
       <header className="soc-topbar">
         <div className="soc-topbar__brand">
-          <a className="soc-topbar__wordmark" href="/social">
+          <a className="soc-topbar__wordmark" href={appPath('/social')}>
             <Mark />
             <span className="soc-topbar__name">
               Twistor <span className="soc-topbar__name-accent">Social</span>
@@ -225,10 +226,10 @@ export default function SocShell({
                     ) : null}
                   </p>
                 ) : null}
-                <a href="/social" onClick={() => setMenuOpen(false)}>
+                <a href={appPath('/social')} onClick={() => setMenuOpen(false)}>
                   {s.feedTab}
                 </a>
-                <a href="/social/video" onClick={() => setMenuOpen(false)}>
+                <a href={appPath('/social/video')} onClick={() => setMenuOpen(false)}>
                   {s.videoTitle}
                 </a>
                 <button

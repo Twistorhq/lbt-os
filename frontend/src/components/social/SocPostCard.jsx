@@ -7,6 +7,7 @@ import {
   isVideoRef,
 } from '../../lib/socialFeed'
 import './social.css'
+import { appPath } from '../../lib/appPath'
 
 /** Relative timestamp in the catalog's compact units. */
 export function formatRelativeTime(iso, s, now = Date.now()) {
@@ -293,7 +294,7 @@ export default function SocPostCard({
   }
 
   async function share() {
-    const url = `${window.location.origin}/social?post=${encodeURIComponent(post.id)}`
+    const url = `${window.location.origin}${appPath('/social')}?post=${encodeURIComponent(post.id)}`
     try {
       if (navigator.share) {
         await navigator.share({ title: authorLabel, text: carried.body, url })

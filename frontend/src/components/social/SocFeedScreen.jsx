@@ -18,6 +18,7 @@ import { feedEntryKey } from '../../lib/socialFeed'
 import { liveFeedClient } from '../../lib/socialFeedClient'
 import { bindThemeMember } from '../../lib/socialTheme'
 import './social.css'
+import { appPath } from '../../lib/appPath'
 
 /**
  * SocFeedScreen (TW-1823, integrated formats TW-1824, desktop
@@ -637,7 +638,7 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
               <a href="#soc-groups">{s.groupsTitle}</a>
             </li>
             <li>
-              <a href="/social/video">{s.videoTitle}</a>
+              <a href={appPath('/social/video')}>{s.videoTitle}</a>
             </li>
             <li>
               <a href="#soc-safety">{s.safetyCardTitle}</a>
@@ -914,7 +915,7 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
           <span className="soc-chip soc-chip--filter" aria-current="page">
             {s.feedTab}
           </span>
-          <a className="soc-chip soc-chip--filter" href="/social/video">
+          <a className="soc-chip soc-chip--filter" href={appPath('/social/video')}>
             {s.videoTab}
           </a>
         </nav>
