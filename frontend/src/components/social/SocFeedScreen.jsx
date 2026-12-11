@@ -346,15 +346,25 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
 
   async function handleJoin(groupId) {
     setGroupNote(null)
+    let updated
     try {
-      const updated = await client.joinGroup(groupId)
+      updated = await client.joinGroup(groupId)
       if (updated) setGroups(updated)
-      return updated
     } catch (err) {
       // TW-1828: a failed join says so; the list stays as it was.
       setGroupNote(s.joinFailed)
       throw err
     }
+    // A join widens what the feed may show: group-scoped posts are
+    // members only (backend list_feed / _can_view_post), so re-read
+    // the feed under the current filter. A failed re-read leaves the
+    // join standing and the current posts in place.
+    try {
+      await loadFeed(groupFilter)
+    } catch {
+      // the next load picks the new group's posts up
+    }
+    return updated
   }
 
   // The search dropdown's actions ride the same handlers as the

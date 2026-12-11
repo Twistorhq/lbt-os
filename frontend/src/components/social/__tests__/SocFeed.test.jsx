@@ -155,6 +155,51 @@ describe('SocFeedScreen (TW-1823)', () => {
     )
   })
 
+  it('re-reads the feed after a join so the new group posts show without a page reload', async () => {
+    const base = createFixtureFeedClient()
+    const client = { ...base, fetchFeed: vi.fn((opts) => base.fetchFeed(opts)) }
+    renderFeed(client)
+    await screen.findByText('Capitol Hill Night Owls')
+    const callsBefore = client.fetchFeed.mock.calls.length
+    const row = screen.getByText('Capitol Hill Night Owls').closest('li')
+    fireEvent.click(within(row).getByRole('button', { name: 'Join' }))
+    await waitFor(() =>
+      expect(within(row).getByText('Joined')).toBeInTheDocument(),
+    )
+    await waitFor(() =>
+      expect(client.fetchFeed.mock.calls.length).toBe(callsBefore + 1),
+    )
+    // The re-read keeps the current filter (all posts, no group).
+    expect(client.fetchFeed.mock.calls.at(-1)[0]).toEqual({ groupId: null })
+  })
+
+  it('keeps the join when the feed re-read after it fails', async () => {
+    const base = createFixtureFeedClient()
+    let joined = false
+    const client = {
+      ...base,
+      joinGroup: async (id) => {
+        const out = await base.joinGroup(id)
+        joined = true
+        return out
+      },
+      fetchFeed: (opts) =>
+        joined ? Promise.reject(new Error('feed down')) : base.fetchFeed(opts),
+    }
+    renderFeed(client)
+    await screen.findByText(/LoHi run club is meeting at the Highland bridge/)
+    const row = screen.getByText('Capitol Hill Night Owls').closest('li')
+    fireEvent.click(within(row).getByRole('button', { name: 'Join' }))
+    await waitFor(() =>
+      expect(within(row).getByText('Joined')).toBeInTheDocument(),
+    )
+    // The join stands: no failure note, and the posts already shown stay.
+    expect(screen.queryByText('Joining did not go through. Try again.')).toBeNull()
+    expect(
+      screen.getByText(/LoHi run club is meeting at the Highland bridge/),
+    ).toBeInTheDocument()
+  })
+
   it('lists nights out with their source attribution', async () => {
     renderFeed()
     // TW-1826: the desktop shell carries the same listing in the
