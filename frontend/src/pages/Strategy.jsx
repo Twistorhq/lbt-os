@@ -687,7 +687,7 @@ function ProGate({ feature, description }) {
       <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-brand-50 text-3xl">✦</div>
       <h2 className="text-lg font-semibold text-slate-950">{feature}</h2>
       <p className="text-sm text-slate-500 max-w-sm mx-auto leading-6">{description}</p>
-      <p className="text-xs text-slate-400">Available on Growth ($129/mo) and above.</p>
+      <p className="text-xs text-slate-400">Available on Trades Starter ($299/mo) and above.</p>
       <Link to="/app/billing" className="btn-primary mx-auto inline-flex">See plans →</Link>
     </div>
   )
