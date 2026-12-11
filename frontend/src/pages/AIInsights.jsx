@@ -98,11 +98,22 @@ function HealthSparkline({ history }) {
 }
 
 // Audit caps mirror PLAN_AUDIT_LIMITS in backend/app/services/ai_audit.py
-const PLAN_AUDIT_CAPS = { basic: 3, pro: 20, premium: null, enterprise: null }
+// Mirrors backend PLAN_AUDIT_LIMITS (services/ai_audit.py), including the
+// TW-550 trades tiers that checkout sells.
+const PLAN_AUDIT_CAPS = { basic: 3, pro: 20, premium: null, enterprise: null, trades_starter: 20, trades_pro: null }
+
+// Upgrade hint: only plans checkout sells (Trades Starter $299, Trades Pro $499).
+const NEXT_PLAN = {
+  basic: 'Trades Starter ($299/mo, 20 audits a month)',
+  pro: 'Trades Pro ($499/mo, unlimited audits)',
+  trades_starter: 'Trades Pro ($499/mo, unlimited audits)',
+}
 
 function PlanBadge({ plan }) {
   if (plan === 'enterprise') return <span className="rounded-full border border-slate-300 bg-slate-950 px-3 py-1 text-xs font-semibold uppercase tracking-[0.16em] text-white">Enterprise · Unlimited · GPT-4o</span>
   if (plan === 'premium')    return <span className="rounded-full border border-violet-200 bg-violet-50 px-3 py-1 text-xs font-semibold uppercase tracking-[0.16em] text-violet-700">Scale · Unlimited · GPT-4o</span>
+  if (plan === 'trades_pro')     return <span className="rounded-full border border-violet-200 bg-violet-50 px-3 py-1 text-xs font-semibold uppercase tracking-[0.16em] text-violet-700">Trades Pro · Unlimited</span>
+  if (plan === 'trades_starter') return <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold uppercase tracking-[0.16em] text-emerald-700">Trades Starter · 20 audits / mo</span>
   if (plan === 'pro')        return <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold uppercase tracking-[0.16em] text-emerald-700">Growth · 20 audits / mo</span>
   return <span className="rounded-full border border-brand-200 bg-brand-50 px-3 py-1 text-xs font-semibold uppercase tracking-[0.16em] text-brand-700">Starter · 3 audits / mo</span>
 }
@@ -201,7 +212,7 @@ export default function AIInsights() {
       {/* Monthly cap reached */}
       {isMonthly && (() => {
         const cap = PLAN_AUDIT_CAPS[plan] ?? 0
-        const nextPlan = plan === 'basic' ? 'Growth ($129/mo — 20 audits/mo)' : 'Scale ($299/mo — unlimited)'
+        const nextPlan = NEXT_PLAN[plan] || 'a higher plan'
         return (
           <section className="card-surface p-8 text-center space-y-4">
             <div className="text-4xl">✦</div>
