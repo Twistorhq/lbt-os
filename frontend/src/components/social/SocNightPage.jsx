@@ -3,6 +3,7 @@ import { fill, getStrings } from './strings'
 import { formatListingWhen } from './SocTonightRow'
 import SocAvatar from './SocAvatar'
 import { goingState, placeLabel, proofLine } from './SocEventCard'
+import SocCheckinPanel from './SocCheckinPanel'
 import './social.css'
 
 /**
@@ -224,6 +225,8 @@ export default function SocNightPage({ locale = 'en', client, eventId, onBack, o
           </div>
         </div>
       ) : null}
+
+      <SocCheckinPanel locale={locale} client={client} event={e} />
 
       {note ? (
         <p className="soc-card__share-note" role={note.tone === 'alert' ? 'alert' : 'status'}>
