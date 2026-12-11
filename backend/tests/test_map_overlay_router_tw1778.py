@@ -100,7 +100,11 @@ def test_router_endpoints_from_multiple_threads(client, store):
 
 
 def test_layers_endpoint_shape_and_ttl(client, store):
-    _ingest(store)
+    # The layers endpoint judges freshness against the wall clock, so
+    # ingest at the real current time. Ingesting at the fixed NOW made
+    # this test fail once NOW was more than the 20 minute stale budget
+    # in the past.
+    _ingest(store, now=datetime.now(timezone.utc))
     body = client.get("/api/v1/map-overlay/layers").json()
     by_id = {layer["layer_id"]: layer for layer in body["layers"]}
     assert by_id["weather_alerts"]["state"] == "live"
