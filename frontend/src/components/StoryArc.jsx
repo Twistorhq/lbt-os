@@ -23,7 +23,7 @@ const STAGES = [
     index: '01',
     kicker: 'The problem',
     heading: 'Money walks out the door every day.',
-    copy: 'A customer calls three shops and hires the first one that answers. The missed follow-up, the quote that sits unsent for a week — that is revenue leaving before the owner ever sees it.',
+    copy: 'A customer calls three shops and hires the first one that answers. The missed follow-up, the quote that sits unsent for a week: that is revenue leaving before the owner ever sees it.',
     tint: 'text-red-300',
   },
   {
@@ -32,7 +32,7 @@ const STAGES = [
     index: '02',
     kicker: 'The platform',
     heading: 'Twistor catches what slips through.',
-    copy: 'Twistor Trades watches the gaps: missed follow-ups, unsent quotes, quiet weeks — surfaced in one plain-English brief every Monday morning.',
+    copy: 'Twistor Trades watches the gaps: missed follow-ups, unsent quotes and quiet weeks, surfaced in one plain-English brief every Monday morning.',
     tint: 'text-indigo-300',
   },
   {
