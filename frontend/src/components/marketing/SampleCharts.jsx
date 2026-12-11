@@ -125,8 +125,8 @@ export default function SampleCharts({ tradeKey, tradeLabel }) {
             The charts are the product.
           </h3>
           <p className="mt-3 max-w-xl text-[15px] leading-7 text-slate-600">
-            No paywalled parts hiding. Every chart here runs on sample data for {article} {tradeLabel} shop —
-            connect your tools and these become your numbers.
+            No paywalled parts hiding. Every chart here runs on sample data for {article} {tradeLabel} shop.
+            Connect your tools and these become your numbers.
           </p>
         </div>
         <span className="tt-sample-badge on-light">Sample data</span>
