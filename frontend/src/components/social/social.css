@@ -2341,3 +2341,18 @@ button.soc-tonight__card:focus-visible,
     padding: 0 6px;
   }
 }
+
+/* Night arrival check-in and welfare answers (SocCheckinPanel). */
+.soc-checkin {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--soc-line);
+  border-radius: 12px;
+}
+.soc-checkin__title {
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+.soc-checkin__welfare .soc-card__report-row {
+  flex-wrap: wrap;
+}

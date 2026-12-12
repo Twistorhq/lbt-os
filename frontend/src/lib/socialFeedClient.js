@@ -570,6 +570,72 @@ export async function rsvpEvent(client = api, eventId) {
   return fetchEvent(client, eventId)
 }
 
+/**
+ * The gated venue reveal (POST /social/events/{id}/reveal). Only the
+ * point is kept: the check-in needs the venue's latitude and longitude
+ * to compute the on-device verdict, and nothing else from the reveal
+ * leaves this function. A refusal (403) resolves to null.
+ */
+export async function revealVenuePoint(client = api, eventId) {
+  try {
+    const response = await client.post(`${EVENTS_PATH}/${eventId}/reveal`, {})
+    const d = response && response.data
+    if (!d || typeof d.latitude !== 'number' || typeof d.longitude !== 'number') return null
+    return { latitude: d.latitude, longitude: d.longitude }
+  } catch (err) {
+    const code = err && err.response && err.response.status
+    if (code === 403 || code === 404) return null
+    throw err
+  }
+}
+
+/**
+ * Check in on arrival (POST /social/events/{id}/checkins) with the
+ * on-device geofence verdict. Sends no coordinates. A refusal (403 or
+ * 409) resolves to { status: 'refused', reason }.
+ */
+export async function checkInToEvent(client = api, eventId, { accuracyBucket }) {
+  try {
+    const response = await client.post(`${EVENTS_PATH}/${eventId}/checkins`, {
+      event_id: eventId,
+      proof_type: 'geo_soft',
+      within_geofence: true,
+      accuracy_bucket: accuracyBucket,
+      observed_at: new Date().toISOString(),
+    })
+    return { status: 'checked_in', checkin: response.data }
+  } catch (err) {
+    const code = err && err.response && err.response.status
+    if (code === 403 || code === 409) return { status: 'refused', reason: refusal(err) }
+    throw err
+  }
+}
+
+/**
+ * Answer a welfare check (POST /social/events/{id}/welfare). The
+ * server decides whether a trusted contact is notified; the result
+ * carries its honest notify status (sent, queued, no_contact_on_file)
+ * or null when nothing escalated.
+ */
+export async function respondWelfare(client = api, eventId, response) {
+  try {
+    const res = await client.post(`${EVENTS_PATH}/${eventId}/welfare`, {
+      event_id: eventId,
+      response,
+      help_action: 'none',
+    })
+    const esc = res && res.data && res.data.escalation
+    return {
+      status: 'recorded',
+      notifyStatus: esc && typeof esc.notify_status === 'string' ? esc.notify_status : null,
+    }
+  } catch (err) {
+    const code = err && err.response && err.response.status
+    if (code === 403 || code === 409) return { status: 'refused', reason: refusal(err) }
+    throw err
+  }
+}
+
 /** Withdraw the member's own RSVP (POST /social/rsvps/{id}/withdraw). */
 export async function withdrawRsvp(client = api, rsvpId, eventId) {
   await client.post(`${RSVPS_PATH}/${rsvpId}/withdraw`, {})
@@ -675,6 +741,9 @@ export const liveFeedClient = {
   fetchEvent: (id) => fetchEvent(api, id),
   rsvpEvent: (id) => rsvpEvent(api, id),
   withdrawRsvp: (rsvpId, eventId) => withdrawRsvp(api, rsvpId, eventId),
+  revealVenuePoint: (id) => revealVenuePoint(api, id),
+  checkInToEvent: (id, verdict) => checkInToEvent(api, id, verdict),
+  respondWelfare: (id, response) => respondWelfare(api, id, response),
   fetchMyModeration: () => fetchMyModeration(api),
   fileAppeal: (args) => fileAppeal(api, args),
   saveMyProfile: (edits) => saveMyProfile(api, edits),
@@ -775,6 +844,9 @@ export function createDemoFeedClient(memberId = null, httpClient = null) {
     fetchEvent: (id) => fetchEvent(client, id),
     rsvpEvent: (id) => rsvpEvent(client, id),
     withdrawRsvp: (rsvpId, eventId) => withdrawRsvp(client, rsvpId, eventId),
+    revealVenuePoint: (id) => revealVenuePoint(client, id),
+    checkInToEvent: (id, verdict) => checkInToEvent(client, id, verdict),
+    respondWelfare: (id, response) => respondWelfare(client, id, response),
     fetchMyModeration: () => fetchMyModeration(client),
     fileAppeal: (args) => fileAppeal(client, args),
     saveMyProfile: (edits) => saveMyProfile(client, edits),
