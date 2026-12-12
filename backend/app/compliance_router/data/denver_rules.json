@@ -1,0 +1,485 @@
+{
+  "dynamic_rules": {
+    "asbestos_credential": "co-asbestos-abatement",
+    "commercial_only_credentials": [
+      "denver-hv-class-a"
+    ],
+    "demolition_class_a_credential": "denver-demolition-class-a",
+    "demolition_class_b_credential": "denver-demolition-class-b",
+    "demolition_class_b_max_height_ft": 30,
+    "drywall_exempt_max_sqft": 32,
+    "drywall_over_task": "drywall-over-32sqft",
+    "epa_608_credential": "epa-section-608",
+    "known_property_types": [
+      "one-two-family",
+      "townhouse",
+      "multifamily",
+      "commercial"
+    ],
+    "landmark_glass_credential": "specialty-class-d",
+    "landmark_glass_specialty": "windows-landmark",
+    "lead_pre_1978_year": 1978,
+    "mechanical_disconnect_credential": "denver-hvac-residential",
+    "refrigeration_class_a_credential": "denver-refrigeration-class-a",
+    "refrigeration_class_b_credential": "denver-refrigeration-class-b",
+    "refrigeration_class_b_max_tons": 5,
+    "residential_only_credentials": [
+      "denver-hvac-residential",
+      "denver-refrigeration-class-b"
+    ],
+    "residential_property_types": [
+      "one-two-family",
+      "townhouse"
+    ],
+    "rrp_credential": "epa-rrp-firm",
+    "structural_b2_alternates": [
+      "building-contractor-class-b",
+      "general-contractor-class-a"
+    ],
+    "structural_b2_credential": "building-contractor-class-b2",
+    "structural_b2_max_highest_floor_ft": 30,
+    "structural_b_alternates": [
+      "general-contractor-class-a"
+    ],
+    "structural_b_credential": "building-contractor-class-b",
+    "structural_high_rise_credential": "general-contractor-class-a",
+    "structural_residential_alternates": [
+      "building-contractor-class-b",
+      "general-contractor-class-a"
+    ],
+    "structural_residential_credential": "building-contractor-class-c"
+  },
+  "insurance_floor": {
+    "general_liability_aggregate_cents": 200000000,
+    "general_liability_per_occurrence_cents": 100000000,
+    "source": "DCBC 126.1; Policy 25-DCBC 120A",
+    "workers_comp_aggregate_cents": 25000000,
+    "workers_comp_per_occurrence_cents": 10000000
+  },
+  "jurisdiction": "denver-co",
+  "licensed_classes": [
+    {
+      "credential": "general-contractor-class-a",
+      "scope": "General construction, any building incl. high-rise",
+      "source": "Denver CPD Policy 25-DCBC 120A"
+    },
+    {
+      "credential": "building-contractor-class-b",
+      "scope": "Building work, non-high-rise",
+      "source": "25-DCBC 120A"
+    },
+    {
+      "credential": "building-contractor-class-b2",
+      "scope": "Building work, highest floor 30 ft or less",
+      "source": "25-DCBC 120A"
+    },
+    {
+      "credential": "building-contractor-class-c",
+      "scope": "One/two-family dwellings, townhouses, accessory structures",
+      "source": "25-DCBC 120A"
+    },
+    {
+      "credential": "specialty-class-d",
+      "scope": "Single specialty, each approved separately: roofing shingles, roof covering/waterproofing, siding, drywall, masonry, concrete/foundations, non-structural residential remodel, tenant finish, open deck, fence, insulation, windows (landmark)",
+      "source": "25-DCBC 120A"
+    },
+    {
+      "credential": "co-electrical-license",
+      "scope": "Electrical work for pay: Colorado state license by scope, state electrical contractor registration, Denver electrical registration. No handyman exemption in a customer's home",
+      "source": "C.R.S. 12-115-110, 12-115-116; 25-DCBC 120A"
+    },
+    {
+      "credential": "co-plumbing-license",
+      "scope": "Plumbing beyond fixture exemption: Colorado state license, plumbing contractor registration (must be or employ full-time a master plumber), Denver Plumbing Registration Class A",
+      "source": "C.R.S. 12-155-108; 25-DCBC 120A"
+    },
+    {
+      "credential": "denver-hvac-residential",
+      "scope": "Furnace, ductwork, ventilation, gas piping to appliance, residential AC 5 tons or less (houses/duplexes/townhouses)",
+      "source": "25-DCBC 120A items 16, 17"
+    },
+    {
+      "credential": "denver-hv-class-b",
+      "scope": "Heating without split AC",
+      "source": "25-DCBC 120A"
+    },
+    {
+      "credential": "denver-hv-class-a",
+      "scope": "Commercial heating/ventilation, comfort cooling to 50 tons self-contained, no split-system AC",
+      "source": "25-DCBC 120A item 15"
+    },
+    {
+      "credential": "denver-refrigeration-class-a",
+      "scope": "Refrigeration systems, any",
+      "source": "25-DCBC 120A items 20, 21"
+    },
+    {
+      "credential": "denver-refrigeration-class-b",
+      "scope": "Refrigeration, residential 5 tons or less",
+      "source": "25-DCBC 120A items 20, 21"
+    },
+    {
+      "credential": "denver-gas-service-contractor",
+      "scope": "Gas/liquid fuel piping, controls, ranges, dryers, water heater venting",
+      "source": "25-DCBC 120A item 14"
+    },
+    {
+      "credential": "denver-boilermaker",
+      "scope": "Boilers, steam/hot water by scope",
+      "source": "25-DCBC 120A items 7, 18, 22"
+    },
+    {
+      "credential": "epa-section-608",
+      "scope": "Refrigerant handling, type matched to equipment; individual certification",
+      "source": "40 CFR Part 82 Subpart F"
+    },
+    {
+      "credential": "denver-fire-protection",
+      "scope": "Fire sprinkler/extinguishing Class A/B/C by system; state certificate for A and B",
+      "source": "25-DCBC 120A items 11-13"
+    },
+    {
+      "credential": "denver-demolition-class-a",
+      "scope": "Demolition, any",
+      "source": "25-DCBC 120A items 8, 9"
+    },
+    {
+      "credential": "denver-demolition-class-b",
+      "scope": "Demolition, 30 ft or less",
+      "source": "25-DCBC 120A items 8, 9"
+    },
+    {
+      "credential": "denver-access-control",
+      "scope": "Low-voltage access control, 48V or power-limited, no complete conduit",
+      "source": "25-DCBC 120A items 6, 10"
+    },
+    {
+      "credential": "denver-electrical-signal",
+      "scope": "Electrical signal contractor license",
+      "source": "25-DCBC 120A items 6, 10"
+    },
+    {
+      "credential": "epa-rrp-firm",
+      "scope": "EPA RRP-certified firm and certified renovator for lead paint disturbance in pre-1978 housing",
+      "source": "40 CFR Part 745"
+    },
+    {
+      "credential": "co-asbestos-abatement",
+      "scope": "Colorado Regulation No. 8 certified asbestos inspection/abatement personnel or contractor; single-family triggers 32 sq ft surfaces, 50 linear ft pipe, 55-gallon drum",
+      "source": "Colorado Regulation No. 8"
+    }
+  ],
+  "note": "Encoded from Angela's verified Denver rule table, Dec 11, 2026 (TW-1851). Research for product design, not legal advice; Colorado counsel review required before launch. Denver: licenses required for any work requiring a permit (2025 Denver Building Code Administration 121.2). No dollar threshold; classify by permit trigger and trade, never price. This table never travels: each expansion city gets its own verified table.",
+  "overlays": {
+    "asbestos": {
+      "action": "route to licensed certified inspection/abatement lane; handyman routing blocked",
+      "single_family_triggers": {
+        "drum_gallons": 55,
+        "pipe_linear_ft": 50,
+        "surface_sqft": 32
+      },
+      "source": "Colorado Regulation No. 8"
+    },
+    "deductible_waiver": "hard-blocked anywhere in platform copy or pro offers; paying, waiving, or rebating a deductible is prohibited (C.R.S. 6-22-103 to -105)",
+    "lead_rrp": {
+      "credential": "epa-rrp-firm",
+      "pre_1978_exterior_sqft_over": 20,
+      "pre_1978_interior_sqft_over": 6,
+      "source": "40 CFR Part 745"
+    },
+    "roofing_contract_checklist": [
+      "signed written contract before work",
+      "scope",
+      "dates",
+      "approximate cost",
+      "contact info",
+      "insurer/surety identification",
+      "72-hour rescission clause",
+      "insurance-denial rescission statement",
+      "deductible statement",
+      "payments held in trust until materials delivered or majority of work performed"
+    ]
+  },
+  "status": "verified-research",
+  "table_id": "denver-home-services",
+  "task_rules": [
+    {
+      "credential": "co-electrical-license",
+      "lane": "licensed",
+      "note": "No handyman exemption; any line-voltage task routes licensed, full stop",
+      "source": "C.R.S. 12-115-116",
+      "task": "electrical-line-voltage"
+    },
+    {
+      "credential": "co-plumbing-license",
+      "lane": "licensed",
+      "source": "C.R.S. 12-155-108",
+      "task": "plumbing-system-change"
+    },
+    {
+      "alternates": [
+        "denver-hvac-residential"
+      ],
+      "credential": "co-plumbing-license",
+      "lane": "licensed",
+      "note": "Permit required (quick permit); never handyman lane",
+      "source": "Angela table Table 2",
+      "task": "water-heater-replacement"
+    },
+    {
+      "alternates": [
+        "co-plumbing-license",
+        "denver-hvac-residential"
+      ],
+      "credential": "denver-gas-service-contractor",
+      "lane": "licensed",
+      "source": "25-DCBC 120A item 14",
+      "task": "gas-piping-or-outlet"
+    },
+    {
+      "additional_credentials": [
+        [
+          "denver-refrigeration-class-b",
+          "denver-hvac-residential",
+          "denver-refrigeration-class-a",
+          "denver-hv-class-a"
+        ]
+      ],
+      "credential": "epa-section-608",
+      "lane": "licensed",
+      "note": "EPA 608 type matched to equipment PLUS the mechanical license for the system work itself, property-gated",
+      "source": "40 CFR Part 82 Subpart F",
+      "task": "refrigerant-circuit"
+    },
+    {
+      "credential": "denver-hvac-residential",
+      "lane": "licensed",
+      "note": "Houses/duplexes/townhouses only; multifamily/commercial blocks for exact commercial mechanical class",
+      "source": "25-DCBC 120A items 16, 17",
+      "task": "hvac-residential-system"
+    },
+    {
+      "dynamic": true,
+      "lane": "licensed",
+      "note": "Class follows building type/height: C one/two-family/townhouse, B2 highest floor 30 ft or less non-high-rise, B non-high-rise, A high-rise; unknown building facts block",
+      "source": "DCBC 121.2; 25-DCBC 120A",
+      "task": "structural-work"
+    },
+    {
+      "credential": "specialty-class-d",
+      "lane": "licensed",
+      "note": "Colorado roofing contract checklist applies; deductible waiver hard-blocked",
+      "source": "C.R.S. 6-22-103 to -105",
+      "specialty": "roofing",
+      "task": "roofing"
+    },
+    {
+      "credential": "specialty-class-d",
+      "lane": "licensed",
+      "source": "DCBC 130.3 item 10",
+      "specialty": "drywall",
+      "task": "drywall-over-32sqft"
+    },
+    {
+      "credential": "denver-demolition-class-a",
+      "dynamic": true,
+      "lane": "licensed",
+      "note": "Class B only at 30 ft or less; over 30 ft or height unknown requires Class A",
+      "source": "25-DCBC 120A items 8, 9",
+      "task": "demolition"
+    },
+    {
+      "credential": "denver-fire-protection",
+      "lane": "licensed",
+      "source": "25-DCBC 120A items 11-13",
+      "task": "fire-protection"
+    },
+    {
+      "lane": "handyman",
+      "note": "Painting, papering, tiling, floor coverings, countertops, carpeting, cabinets, similar decoration",
+      "source": "DCBC 130.3 item 9",
+      "task": "painting-decoration"
+    },
+    {
+      "lane": "handyman",
+      "note": "32 sq ft or less, not part of a fire-rated assembly",
+      "source": "DCBC 130.3 item 10",
+      "task": "drywall-repair-small"
+    },
+    {
+      "lane": "handyman",
+      "note": "No cutting structural beams or load-bearing supports, no change to required exits",
+      "source": "DCBC 130.3 repairs item",
+      "task": "non-structural-repair"
+    },
+    {
+      "lane": "handyman",
+      "note": "Same-size replacement, no structural change, one/two-family; landmark or hazardous glass needs permit",
+      "source": "DCBC 130.3",
+      "task": "window-door-same-size"
+    },
+    {
+      "lane": "handyman",
+      "note": "Sinks, faucets, drains, showers, tubs, toilets, garbage disposal/dishwasher repair and replacement incl. tail pipes and traps, one/two-family and townhouses",
+      "source": "DCBC 130.3.3; C.R.S. 12-155-118(6)(a)",
+      "task": "plumbing-fixture-like-for-like"
+    },
+    {
+      "lane": "handyman",
+      "note": "Unless disconnecting/reconnecting gas line, flue vent, refrigerant line, steam or hot water line",
+      "source": "DCBC 130.3.1",
+      "task": "mechanical-like-for-like-repair"
+    },
+    {
+      "credential": "denver-refrigeration-class-a",
+      "dynamic": true,
+      "lane": "licensed",
+      "note": "Class B only residential 5 tons or less; otherwise or tons unknown Class A",
+      "source": "25-DCBC 120A items 20, 21",
+      "task": "refrigeration-system"
+    },
+    {
+      "alternates": [
+        "denver-refrigeration-class-a"
+      ],
+      "credential": "denver-hv-class-a",
+      "lane": "licensed",
+      "note": "Commercial heating/ventilation, comfort cooling to 50 tons self-contained, no split-system AC",
+      "source": "25-DCBC 120A item 15",
+      "task": "hvac-commercial-system"
+    },
+    {
+      "credential": "denver-boilermaker",
+      "lane": "licensed",
+      "source": "25-DCBC 120A items 7, 18, 22",
+      "task": "boiler"
+    },
+    {
+      "credential": "co-plumbing-license",
+      "lane": "licensed",
+      "note": "New install is trade permit work; like-for-like replacement stays in fixture exemption",
+      "source": "Angela table Table 2",
+      "task": "new-dishwasher-install"
+    },
+    {
+      "credential": "co-plumbing-license",
+      "lane": "licensed",
+      "source": "Angela table Table 2",
+      "task": "water-softener-new"
+    },
+    {
+      "credential": "co-plumbing-license",
+      "lane": "licensed",
+      "source": "Angela table Table 2",
+      "task": "backflow-preventer"
+    },
+    {
+      "credential": "co-plumbing-license",
+      "lane": "licensed",
+      "source": "Angela table Table 2",
+      "task": "new-fixture-location"
+    },
+    {
+      "alternates": [
+        "denver-electrical-signal"
+      ],
+      "credential": "denver-access-control",
+      "lane": "licensed",
+      "note": "48V or power-limited, no complete conduit",
+      "source": "25-DCBC 120A items 6, 10",
+      "task": "low-voltage-access-control"
+    },
+    {
+      "alternates": [
+        "denver-access-control"
+      ],
+      "credential": "denver-electrical-signal",
+      "lane": "licensed",
+      "source": "25-DCBC 120A items 6, 10",
+      "task": "low-voltage-signal"
+    },
+    {
+      "credential": "specialty-class-d",
+      "lane": "licensed",
+      "source": "25-DCBC 120A",
+      "specialty": "siding",
+      "task": "siding"
+    },
+    {
+      "credential": "specialty-class-d",
+      "lane": "licensed",
+      "source": "25-DCBC 120A",
+      "specialty": "masonry",
+      "task": "masonry"
+    },
+    {
+      "credential": "specialty-class-d",
+      "lane": "licensed",
+      "source": "25-DCBC 120A",
+      "specialty": "concrete-foundations",
+      "task": "concrete-foundations"
+    },
+    {
+      "credential": "specialty-class-d",
+      "lane": "licensed",
+      "note": "Permit-scope fence; small fence within 130.3 limits uses small-fence",
+      "source": "25-DCBC 120A",
+      "specialty": "fence",
+      "task": "fence"
+    },
+    {
+      "credential": "specialty-class-d",
+      "lane": "licensed",
+      "note": "Permit-scope open deck; small deck within 130.3 limits uses small-deck",
+      "source": "25-DCBC 120A",
+      "specialty": "open-deck",
+      "task": "deck"
+    },
+    {
+      "credential": "specialty-class-d",
+      "lane": "licensed",
+      "source": "25-DCBC 120A",
+      "specialty": "insulation",
+      "task": "insulation"
+    },
+    {
+      "dynamic": true,
+      "lane": "handyman",
+      "note": "Permit-exempt only within DCBC 130.3 size limits; unknown limits block, over limits licensed",
+      "over_limit_credential": "specialty-class-d",
+      "over_limit_specialty": "non-structural-residential-remodel",
+      "source": "DCBC 130.3",
+      "task": "small-accessory-structure"
+    },
+    {
+      "dynamic": true,
+      "lane": "handyman",
+      "note": "Permit-exempt only within DCBC 130.3 size limits; unknown limits block, over limits licensed",
+      "over_limit_credential": "specialty-class-d",
+      "over_limit_specialty": "fence",
+      "source": "DCBC 130.3",
+      "task": "small-fence"
+    },
+    {
+      "dynamic": true,
+      "lane": "handyman",
+      "note": "Permit-exempt only within DCBC 130.3 size limits; unknown limits block, over limits licensed",
+      "over_limit_credential": "specialty-class-d",
+      "over_limit_specialty": "open-deck",
+      "source": "DCBC 130.3",
+      "task": "small-deck"
+    }
+  ],
+  "verification": {
+    "recheck_interval_days": 30,
+    "source": "Angela table Table 3 and decision logic; supervisor rule DCBC 122/125 area, exact windows to confirm with Denver CPD",
+    "suspend_on": [
+      "license_lapse",
+      "license_expiration",
+      "insurance_expiration",
+      "discipline_event",
+      "supervisor_departure"
+    ]
+  },
+  "version": "1.2.0-angela-2026-12-11"
+}

@@ -40,6 +40,7 @@ from .routers import (
     audit,
     bi,
     calls,
+    compliance_router,
     consults,
     customers,
     expenses,
@@ -171,6 +172,7 @@ app.include_router(tradeview.router, prefix="/api/v1")
 app.include_router(map_overlay.router, prefix="/api/v1")
 app.include_router(map_overlay.tradeview_router, prefix="/api/v1")
 app.include_router(visitor_events.router, prefix="/api/v1")
+app.include_router(compliance_router.router, prefix="/api/v1")
 
 # TW-593 science data layer V1 — six lanes, each router carries its own
 # /data/v1/science/{lane} prefix except turbulence (mounted with prefix here).
