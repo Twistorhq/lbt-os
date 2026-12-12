@@ -7,8 +7,8 @@
  * that verdict. Nothing here sends or stores a coordinate.
  *
  * GEOFENCE_RADIUS_M is a product choice the backend does not define
- * (geo.py has is_within_radius but no radius). 150 m is a default for
- * the founder to confirm.
+ * (geo.py has is_within_radius but no radius). 150 m, confirmed by the
+ * founder on 2026-12-12.
  *
  * Prepared by Twistor Holdings LLC
  */
