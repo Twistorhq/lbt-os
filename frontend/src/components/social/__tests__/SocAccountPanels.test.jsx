@@ -69,7 +69,7 @@ describe('Appeals panel', () => {
   it('a refused appeal is not shown as sent', async () => {
     const client = {
       fetchMyModeration: async () => [action('eligible')],
-      fileAppeal: async () => ({ status: 'refused', reason: 'x', actions: [action('pending')] }),
+      fileAppeal: async () => ({ status: 'refused', reason: 'x', actions: [{ ...action('pending'), id: 'a-eligible' }] }),
     }
     render(<SocAppealsPanel client={client} onClose={() => {}} />)
     fireEvent.change(await screen.findByLabelText('Tell the Safety Desk why this should change'), {
