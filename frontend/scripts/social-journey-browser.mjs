@@ -19,8 +19,12 @@
 // `npm i --no-save playwright && npx playwright install chromium`.
 // It makes no network calls of its own beyond localhost.
 //
-// Steps the browser cannot do are reported as GAP with the reason
-// (no surface exists yet), never as a pass. The HTTP suite covers them.
+// TW-1828 finish: every member surface is a step; there are no GAP
+// rows. One step is STAFF, not member: the Safety Desk action that
+// creates the moderation action a member appeals. The demo seeds that
+// action through the real desk service path, and the HTTP suite runs
+// the desk itself; the desk's own screen is a separate build. STAFF
+// rows are reported separately and are never counted as passes.
 import { spawn } from 'node:child_process'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -39,12 +43,9 @@ const COMBOS = [
   { theme: 'dark', width: 'mobile', viewport: { width: 390, height: 844 } },
 ]
 
-const GAPS = {
-  'RSVP a night':
-    'no RSVP surface: listings have no RSVP route, and member-hosted nights have no event page yet (HTTP suite RSVPs a group night)',
-  'Safety Desk action': 'no Safety Desk staff surface in the app yet (HTTP suite runs the desk)',
-  'appeal within the limit, refusal past it':
-    'no member appeal surface yet (HTTP suite files and refuses appeals)',
+const STAFF = {
+  'Safety Desk action on the report':
+    'staff step: the demo seeds the strike through the real desk service path; the HTTP suite runs the desk; the desk screen is a separate build',
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -117,6 +118,12 @@ async function runCombo(browser, combo) {
   const page = await context.newPage()
   const pageErrors = []
   page.on('pageerror', (e) => pageErrors.push(String(e)))
+  const btn = (scope, name) => scope.getByRole('button', { name, exact: true })
+
+  async function openAccountItem(label) {
+    await btn(page, 'Your account').click()
+    await btn(page, label).click()
+  }
 
   record('signup-shaped session has no profile yet', async () => {
     await page.goto(DEMO_URL)
@@ -125,29 +132,30 @@ async function runCombo(browser, combo) {
     if (theme !== combo.theme) throw new Error(`first visit theme ${theme}, device ${combo.theme}`)
   })
 
-  record('profile created and read back', async () => {
+  record('profile created, edited, and read back', async () => {
     await asMember(page, 'Tomás Rivera')
-    if (combo.width === 'desktop') {
-      await page.locator('.soc-member-card', { hasText: 'Tomás Rivera' }).waitFor()
-    } else {
-      await page.getByRole('button', { name: 'Your account', exact: true }).click()
-      await page.locator('.soc-topbar__menu', { hasText: 'Tomás Rivera' }).waitFor()
-      await page.getByRole('button', { name: 'Your account', exact: true }).click()
-    }
+    await openAccountItem('Edit profile')
+    await page.locator('#soc-profile-bio').fill('Capitol Hill. Hosts the alley potluck. Journey edit.')
+    await btn(page, 'Save profile').click()
+    await page.getByText('Profile saved.').waitFor()
+    await btn(page.locator('.soc-profile-edit'), 'Close').click()
+    await openAccountItem('Edit profile')
+    const bio = await page.locator('#soc-profile-bio').inputValue()
+    if (!bio.endsWith('Journey edit.')) throw new Error('edited bio did not read back')
+    await btn(page.locator('.soc-profile-edit'), 'Close').click()
   })
 
-  record('follow a local member from the directory', async () => {
+  record('follow local members from the directory', async () => {
     const row = page.locator('#soc-people .soc-group-row', { hasText: 'Priya Nair' })
-    await row.getByRole('button', { name: 'Follow', exact: true }).click()
-    await row.getByRole('button', { name: 'Following', exact: true }).waitFor()
+    await btn(row, 'Follow').click()
+    await btn(row, 'Following').waitFor()
   })
 
-  // Fix round: join BEFORE like/comment/block. Priya's "Porch garden
-  // swap" is a LoHi Neighbors group post, so it is (correctly) absent
-  // from Tomás's feed until he is a member.
   record('join a group', async () => {
+    // Join BEFORE like/comment/block: Priya's "Porch garden swap" is a
+    // LoHi Neighbors group post, absent from Tomas's feed until he joins.
     const row = page.locator('#soc-groups .soc-group-row', { hasText: 'LoHi Neighbors' })
-    await row.getByRole('button', { name: 'Join', exact: true }).click()
+    await btn(row, 'Join').click()
     await row.getByText('Joined').waitFor()
   })
 
@@ -155,19 +163,19 @@ async function runCombo(browser, combo) {
     const composer = page.locator('.soc-composer')
     await composer.locator('[data-format=quick]').click()
     await composer.locator('textarea').fill('Journey quick post from Capitol Hill.')
-    await composer.getByRole('button', { name: 'Post', exact: true }).click()
+    await btn(composer, 'Post').click()
     await page.locator('article.soc-card', { hasText: 'Journey quick post' }).waitFor()
 
     await composer.locator('[data-format=update]').click()
     await composer.locator('textarea').fill('Journey update. '.repeat(30).trim())
-    await composer.getByRole('button', { name: 'Post', exact: true }).click()
+    await btn(composer, 'Post').click()
     await page.locator('article.soc-card--update', { hasText: 'Journey update.' }).waitFor()
 
     await composer.locator('[data-format=video]').click()
     await composer.locator('input[type=file][accept="video/*"]').setInputFiles(CLIP)
     await composer.getByText(/denver-night-ride\.mp4/).waitFor()
     await composer.locator('textarea').fill('Journey night ride.')
-    await composer.getByRole('button', { name: 'Post', exact: true }).click()
+    await btn(composer, 'Post').click()
     await page.locator('article.soc-card--video', { hasText: 'Journey night ride.' }).waitFor()
   })
 
@@ -177,18 +185,20 @@ async function runCombo(browser, combo) {
     await card.locator('[data-reaction=like][aria-pressed=true]').waitFor()
     await card.getByRole('button', { name: /^Comment/ }).click()
     await card.locator('.soc-card__comment-input').fill('Bringing tomato starts.')
-    await card.getByRole('button', { name: 'Reply', exact: true }).click()
+    await btn(card, 'Reply').click()
     await card.getByText('Bringing tomato starts.').waitFor()
   })
 
-  record('repost lands in a follower\'s feed with the chain', async () => {
-    // Priya follows Tomás first, found through the real search.
+  record("repost lands in a follower's feed with the chain", async () => {
     await asMember(page, 'Priya Nair')
     const search = page.getByRole('combobox', { name: 'Search Social' })
     await search.fill('tom')
     const option = page.locator('[role=option]', { hasText: 'Tomás Rivera' })
-    await option.getByRole('button', { name: 'Follow', exact: true }).click()
-    await option.getByRole('button', { name: 'Following', exact: true }).waitFor()
+    const following = await option.getByRole('button', { name: 'Following', exact: true }).count()
+    if (!following) {
+      await btn(option, 'Follow').click()
+      await btn(option, 'Following').waitFor()
+    }
     await search.press('Escape')
 
     await asMember(page, 'Tomás Rivera')
@@ -204,58 +214,112 @@ async function runCombo(browser, combo) {
       .waitFor()
   })
 
-  record('notifications inbox fills and clears', async () => {
+  record('notifications inbox fills, one read, then all clear', async () => {
     await asMember(page, 'Deshawn Carter')
     const badge = page.getByTestId('notif-badge')
     await badge.waitFor()
-    await page.getByRole('button', { name: 'Notifications', exact: true }).click()
+    const before = Number(await badge.innerText())
+    await btn(page, 'Notifications').click()
     await page.locator('.soc-notifs__item[data-read=false]').first().waitFor()
-    await page.getByRole('button', { name: 'Mark all read', exact: true }).click()
-    await badge.waitFor({ state: 'detached' })
-    await page.getByRole('button', { name: 'Close notifications', exact: true }).click()
+    await btn(page.locator('.soc-notifs__item[data-read=false]').first(), 'Mark read').click()
+    await page.waitForFunction(
+      (n) => {
+        const el = document.querySelector('[data-testid=notif-badge]')
+        return !el || Number(el.textContent) < n
+      },
+      before,
+    )
+    if (before > 1) {
+      await btn(page, 'Mark all read').click()
+      await badge.waitFor({ state: 'detached' })
+    }
+    // A row with a post opens that post.
+    const open = page.locator('[data-action=open-notification]').first()
+    if (await open.count()) {
+      await open.click()
+      await page.getByText('Shared with you').waitFor()
+    } else {
+      await btn(page, 'Close notifications').click()
+    }
   })
 
   record('launch listings render: stored set, soonest first, attribution', async () => {
-    // Launch-content readiness: the stored listings render through the
-    // real client (the demo serves them from its evt_gold_listings
-    // rows, never from fixtures), soonest first, attribution intact.
+    await asMember(page, 'Tomás Rivera')
     const cards = page.locator('#soc-tonight .soc-tonight__card')
+    await cards.first().waitFor()
     const n = await cards.count()
-    if (n < 2) throw new Error(`Tonight row shows ${n} stored listings`)
+    if (n < 2) throw new Error(`Tonight strip shows ${n} stored listings`)
     const first = await cards.nth(0).innerText()
     if (!/Lights Walk/.test(first)) throw new Error('soonest listing is not first')
     if (!/Source: Denver demo events feed/.test(first)) throw new Error('attribution missing')
+    if (await page.locator("#soc-tonight [data-action=rsvp]").count()) {
+      throw new Error('a listing card offers an RSVP')
+    }
+    await cards.nth(0).click()
+    const source = page.locator('[data-action=listing-source]')
+    await source.waitFor()
+    const detail = page.locator('section[data-listing-id]')
+    if (await detail.locator('[data-action=rsvp]').count()) throw new Error('listing detail offers an RSVP')
+    if (/going/i.test(await detail.innerText())) throw new Error('listing detail implies attendance')
+    await btn(page, 'Back to your feed').click()
   })
 
-  record('RSVP a night', async () => {
-    throw Object.assign(new Error(GAPS['RSVP a night']), { gap: true })
+  record("RSVP a night from its detail, cancel, re-RSVP refused", async () => {
+    const card = page.locator('article.soc-card--event', { hasText: 'Porch swap night' })
+    await card.waitFor()
+    const proof = await card.getByTestId('event-proof').innerText()
+    if (!/Priya Nair/.test(proof)) throw new Error(`proof line: ${proof}`)
+    await btn(card, "I'm going").click()
+    await card.getByTestId('event-going-state').filter({ hasText: "You're going" }).waitFor()
+    await btn(card, 'Details').click()
+    await page.getByTestId('rsvp-state').filter({ hasText: "You're going" }).waitFor()
+    await btn(page, "Can't make it").click()
+    const dialog = page.getByRole('alertdialog')
+    await dialog.getByText("If you cancel, you can't RSVP to this night again.").waitFor()
+    await btn(dialog, 'Cancel my RSVP').click()
+    await page.getByTestId('rsvp-state').filter({ hasText: "can't make it" }).waitFor()
+    if (await page.locator('[data-action=rsvp]').count()) {
+      throw new Error('re-RSVP offered after a withdrawal the backend refuses')
+    }
+    await btn(page, 'Back to your feed').click()
   })
 
   record('report a post', async () => {
     const card = page.locator('article.soc-card', { hasText: 'Coffee line' }).first()
-    await card.getByRole('button', { name: 'More', exact: true }).click()
-    await card.getByRole('button', { name: 'Report', exact: true }).click()
+    await btn(card, 'More').click()
+    await btn(card, 'Report').click()
     await card.getByLabel('What is going on?').selectOption('harassment')
     await card.getByLabel('Tell the Safety Desk what happened').fill('Journey report.')
-    await card.getByRole('button', { name: 'Send report', exact: true }).click()
+    await btn(card, 'Send report').click()
     await card.getByText('Report sent to the Safety Desk. Thank you.').waitFor()
   })
 
-  record('Safety Desk action', async () => {
-    throw Object.assign(new Error(GAPS['Safety Desk action']), { gap: true })
+  record('Safety Desk action on the report', async () => {
+    throw Object.assign(new Error(STAFF['Safety Desk action on the report']), { staff: true })
   })
 
-  record('appeal within the limit, refusal past it', async () => {
-    throw Object.assign(new Error(GAPS['appeal within the limit, refusal past it']), {
-      gap: true,
-    })
+  record('appeal screen: eligible, filed, in, refusal while open', async () => {
+    await asMember(page, 'Deshawn Carter')
+    await openAccountItem('Moderation and appeals')
+    const pos = page.getByTestId('appeal-position').first()
+    await pos.waitFor()
+    if ((await pos.getAttribute('data-state')) !== 'eligible') throw new Error('strike not appealable')
+    await page.getByLabel('Tell the Safety Desk why this should change').fill('Journey appeal.')
+    await btn(page, 'Send appeal').click()
+    await page.getByText('Appeal sent.').waitFor()
+    if ((await pos.getAttribute('data-state')) !== 'pending') throw new Error('appeal not shown as in')
+    if (await page.getByRole('button', { name: 'Send appeal', exact: true }).count()) {
+      throw new Error('a second appeal is offered while one is open')
+    }
+    await btn(page.locator('.soc-appeals'), 'Close').click()
   })
 
   record('block severs follows and hides the member', async () => {
+    await asMember(page, 'Tomás Rivera')
     const card = page.locator('article.soc-card', { hasText: 'Porch garden swap' }).first()
-    await card.getByRole('button', { name: 'More', exact: true }).click()
-    await card.getByRole('button', { name: 'Block', exact: true }).click()
-    await card.getByRole('alertdialog').getByRole('button', { name: 'Block', exact: true }).click()
+    await btn(card, 'More').click()
+    await btn(card, 'Block').click()
+    await btn(card.getByRole('alertdialog'), 'Block').click()
     await page.locator('article.soc-card', { hasText: 'Porch garden swap' }).waitFor({
       state: 'detached',
     })
@@ -265,7 +329,29 @@ async function runCombo(browser, combo) {
     if ((await people.count()) !== 0) throw new Error('blocked member still in the directory')
   })
 
+  record('video: each feed entry plays on its own (original + fan-out)', async () => {
+    await page.getByRole('button', { name: /Local video/ }).first().click()
+    await page.waitForSelector('.soc-video__slide')
+    const slides = await page.$$eval('.soc-video__slide', (els) =>
+      els.map((e) => [e.dataset.postId, e.dataset.entryKey]),
+    )
+    const byPost = {}
+    for (const [pid, key] of slides) (byPost[pid] = byPost[pid] || []).push(key)
+    const shared = Object.values(byPost).find((keys) => keys.length > 1)
+    if (!shared) throw new Error('no post appears twice (seeded video repost missing)')
+    if (new Set(shared).size !== shared.length) throw new Error('entries share a key')
+    for (const key of shared) {
+      await page.$eval(`[data-entry-key="${key}"]`, (el) => el.scrollIntoView())
+      await page.waitForFunction(
+        (k) => document.querySelector('[data-testid=active-slide]').textContent === k,
+        key,
+      )
+    }
+  })
+
   record('buttons: no purple, theme toggle persists', async () => {
+    await page.goto(DEMO_URL)
+    await page.waitForSelector('article.soc-card')
     const before = await purpleButtons(page)
     if (before.bad.length) throw new Error(`purple controls: ${before.bad.join(', ')}`)
     await page.getByTestId('theme-toggle').click()
@@ -281,18 +367,18 @@ async function runCombo(browser, combo) {
     record.audited = before.audited + after.audited
   })
 
-  const out = { pass: 0, fail: [], gap: [] }
+  const out = { pass: 0, fail: [], staff: [] }
   for (const { name, fn } of results) {
     try {
       await fn()
       out.pass += 1
     } catch (err) {
-      if (err && err.gap) out.gap.push(`${name}: ${err.message}`)
+      if (err && err.staff) out.staff.push(`${name}: ${err.message}`)
       else out.fail.push(`${name}: ${String(err.message || err).split('\n')[0]}`)
     }
   }
   if (pageErrors.length) out.fail.push(`page errors: ${pageErrors.slice(0, 3).join(' | ')}`)
-  out.total = results.length
+  out.memberSteps = results.length - out.staff.length
   out.buttonsAudited = record.audited || 0
   await context.close()
   return out
@@ -306,11 +392,12 @@ for (const combo of COMBOS) {
     const r = await runCombo(browser, combo)
     failed += r.fail.length
     console.log(
-      `${combo.theme}/${combo.width}: ${r.pass}/${r.total} passed, ` +
-        `${r.gap.length} gap, ${r.fail.length} failed, ${r.buttonsAudited} buttons audited`,
+      `${combo.theme}/${combo.width}: ${r.pass}/${r.memberSteps} member steps passed, ` +
+        `${r.fail.length} failed, 0 gaps, ${r.staff.length} staff step (HTTP suite), ` +
+        `${r.buttonsAudited} buttons audited`,
     )
-    for (const f of r.fail) console.log(`  FAIL ${f}`)
-    for (const g of r.gap) console.log(`  GAP  ${g}`)
+    for (const f of r.fail) console.log(`  FAIL  ${f}`)
+    for (const g of r.staff) console.log(`  STAFF ${g}`)
   } finally {
     backend.kill()
     await sleep(500)

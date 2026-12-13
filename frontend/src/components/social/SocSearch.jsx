@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { fill, getStrings } from './strings'
 import { formatListingWhen } from './SocTonightRow'
+import SocAvatar from './SocAvatar'
+import { placeLabel } from './SocEventCard'
 import './social.css'
 
 const DEBOUNCE_MS = 250
@@ -150,11 +152,18 @@ export default function SocSearch({ locale = 'en', client = null, onFollow, onJo
       const p = item.data
       return (
         <li key={item.key} {...common}>
+          <SocAvatar name={p.displayName} avatarRef={p.avatarRef} className="soc-card__avatar" />
           <span className="soc-search__main">
             <span className="soc-search__name">{p.displayName}</span>
             <span className="soc-search__meta">
-              {fill(s.memberFollowers, { count: p.followerCount })}
+              {[
+                p.homeMetro ? fill(s.shellMetroLine, { metro: placeLabel(p.homeMetro) }) : '',
+                fill(s.memberFollowers, { count: p.followerCount }),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </span>
+            {p.bio ? <span className="soc-search__attribution">{p.bio}</span> : null}
           </span>
           <button
             type="button"

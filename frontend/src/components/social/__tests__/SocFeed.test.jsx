@@ -49,8 +49,8 @@ describe('SocFeedScreen (TW-1823)', () => {
     expect(within(card('post-fixture-1')).getByText(/LoHi Run Club/)).toBeInTheDocument()
     expect(within(card('post-fixture-2')).getByText(/Metro/)).toBeInTheDocument()
     // Like and comment counts ride the card.
-    expect(within(card('post-fixture-1')).getByText('Like 4')).toBeInTheDocument()
-    expect(within(card('post-fixture-1')).getByText('Comments 1')).toBeInTheDocument()
+    expect(within(card('post-fixture-1')).getByRole('button', { name: 'Like 4' })).toBeInTheDocument()
+    expect(within(card('post-fixture-1')).getByRole('button', { name: 'Comment 1' })).toBeInTheDocument()
     // My own post carries my name. Other members' names resolve
     // through the public profile read (TW-1824: the fixture client
     // implements the proposed contract, so Alex Rivera is named;
@@ -90,7 +90,7 @@ describe('SocFeedScreen (TW-1823)', () => {
           .getAttribute('aria-pressed'),
       ).toBe('true'),
     )
-    expect(within(card('post-fixture-1')).getByText('Like 5')).toBeInTheDocument()
+    expect(within(card('post-fixture-1')).getByRole('button', { name: 'Like 5' })).toBeInTheDocument()
     fireEvent.click(card('post-fixture-1').querySelector('[data-reaction="like"]'))
     await waitFor(() =>
       expect(
@@ -99,7 +99,7 @@ describe('SocFeedScreen (TW-1823)', () => {
           .getAttribute('aria-pressed'),
       ).toBe('false'),
     )
-    expect(within(card('post-fixture-1')).getByText('Like 4')).toBeInTheDocument()
+    expect(within(card('post-fixture-1')).getByRole('button', { name: 'Like 4' })).toBeInTheDocument()
   })
 
   it('opens the comment thread, reads it, and adds a comment', async () => {
@@ -117,7 +117,7 @@ describe('SocFeedScreen (TW-1823)', () => {
     expect(
       await within(card('post-fixture-1')).findByText('See you at the bridge.'),
     ).toBeInTheDocument()
-    expect(within(card('post-fixture-1')).getByText('Comments 2')).toBeInTheDocument()
+    expect(within(card('post-fixture-1')).getByRole('button', { name: 'Comment 2' })).toBeInTheDocument()
   })
 
   it('shares by copying the post link when Web Share is unavailable', async () => {
@@ -356,7 +356,7 @@ describe('SocFeedScreen fan-out entries (TW-1827)', () => {
       )
       expect(chained).toHaveLength(1)
       for (const c of cards()) {
-        expect(within(c).getByText('Comments 1')).toBeInTheDocument()
+        expect(within(c).getByRole('button', { name: 'Comment 1' })).toBeInTheDocument()
       }
       const keyWarnings = errSpy.mock.calls.filter((args) =>
         args.some((a) => typeof a === 'string' && a.includes('same key')),

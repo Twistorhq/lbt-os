@@ -83,13 +83,17 @@ export default function SocVideoScreen({
   }, [load])
 
   // Snap-scroll playback: the slide on screen plays, the rest pause.
+  // TW-1828 finish (TW-1827 follow-up): playback identity is the FEED
+  // ENTRY, not the post. An original and its fan-out repost carry the
+  // same post id, so refs, the observer, and the active slide key on
+  // feedEntryKey; each entry plays, pauses, and reports on its own.
   useEffect(() => {
     const root = scrollerRef.current
     if (!root || typeof IntersectionObserver === 'undefined') return
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          const id = entry.target.getAttribute('data-post-id')
+          const id = entry.target.getAttribute('data-entry-key')
           const video = videoRefs.current.get(id)
           if (!video) continue
           if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
@@ -103,7 +107,7 @@ export default function SocVideoScreen({
       { root, threshold: [0.6] },
     )
     root
-      .querySelectorAll('[data-post-id]')
+      .querySelectorAll('[data-entry-key]')
       .forEach((el) => observer.observe(el))
     return () => observer.disconnect()
   }, [posts, state.status])
@@ -272,18 +276,20 @@ export default function SocVideoScreen({
             const carried = post.repostOf || post
             const src = carried.mediaRefs.find(isVideoRef)
             const liked = post.viewerReactions.includes('like')
+            const entryKey = feedEntryKey(post)
             return (
               <section
-                key={feedEntryKey(post)}
+                key={entryKey}
                 className="soc-video__slide"
                 data-post-id={post.id}
+                data-entry-key={entryKey}
                 aria-label={authorLabel(post)}
               >
                 {src ? (
                   <video
                     ref={(el) => {
-                      if (el) videoRefs.current.set(post.id, el)
-                      else videoRefs.current.delete(post.id)
+                      if (el) videoRefs.current.set(entryKey, el)
+                      else videoRefs.current.delete(entryKey)
                     }}
                     className="soc-video__player"
                     src={src}

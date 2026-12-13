@@ -9,7 +9,7 @@ reads the acting member from a test header. Every service rule runs:
 member context, bands, blocks, bans, the Safety Desk role gate, the
 appeal limit.
 
-Each step is one numbered assertion block. JOURNEY_STEPS names them
+Each step is one numbered assertion block. JOURNEY_STEPS (14) names them
 in order so a failure report reads as "step N: <name>", and the
 browser half (frontend/scripts/social-journey-browser.mjs) walks the
 same journey in light and dark at desktop and mobile widths against
@@ -20,10 +20,12 @@ Signup itself is the identity service's flow, outside Social: the
 Social profile yet, which is exactly what a new member's first
 Social request looks like.
 
-The one named gap: a listing (evt_gold_listings, the Denver events
-index) has no RSVP route. The journey RSVPs a member-hosted group
-night (POST /social/events/{id}/rsvps, the RSVP that exists) and
-asserts the listing gap is a 404, not a fake success.
+Listings (evt_gold_listings) have no native RSVP by design (TW-1830
+settlement): the journey RSVPs a member-hosted night through its own
+routes and asserts a listing RSVP answers 404, never a fake success.
+Step 12 (the Safety Desk action) is a STAFF step: it sets up the
+moderation action the member then appeals; the desk's own screen is
+a separate build and out of the member journey.
 
 Prepared by Twistor Holdings LLC
 """
@@ -41,17 +43,18 @@ from app.social import models, service
 
 JOURNEY_STEPS = [
     "signup-shaped session has no profile yet",
-    "profile created and read back",
-    "follow a local member from the directory",
+    "profile created, edited, and read back",
+    "follow local members from the directory",
     "post Quick, Update, and Video (video uploaded first)",
     "like and comment on a neighbor's post",
     "repost lands in a follower's feed with the chain",
-    "notifications inbox fills and clears",
+    "notifications inbox fills, one read, then all clear",
     "join a group",
-    "RSVP a night (and the listing RSVP gap is named)",
+    "nights list both kinds; who's going only on member events",
+    "RSVP a night from its detail, cancel, re-RSVP refused",
     "report a post",
     "Safety Desk action on the report",
-    "appeal within the limit, refusal past it",
+    "appeal screen: eligible, filed, in, refusal while open",
     "block severs follows and hides the member",
 ]
 
@@ -229,7 +232,26 @@ def test_member_journey_end_to_end(world):
     assert status == 200, f"step 2: profile write {status} {body}"
     status, body = call(me, "GET", "/profiles/me")
     assert status == 200 and body["display_name"] == "Sam Stranger"
-    step(2, "profile created and read back")
+    # Edit: the profile edit surface re-reads the row and PUTs it whole.
+    edited = {**body, "display_name": "Sam S.", "bio": "Capitol Hill, new in town."}
+    edited = {
+        k: edited[k]
+        for k in (
+            "display_name",
+            "bio",
+            "avatar_ref",
+            "home_metro",
+            "locale",
+            "show_attendance_default",
+            "show_standing_default",
+        )
+    }
+    status, _ = call(me, "PUT", "/profiles/me", json=edited)
+    assert status == 200, "step 2: profile edit"
+    status, body = call(me, "GET", "/profiles/me")
+    assert body["display_name"] == "Sam S." and body["bio"].startswith("Capitol Hill")
+    assert body["home_metro"] == "denver"
+    step(2, "profile created, edited, and read back")
 
     # 3. Follow a local member found in the same-metro directory.
     status, directory = call(me, "GET", "/profiles/local")
@@ -240,10 +262,12 @@ def test_member_journey_end_to_end(world):
     assert status == 201, "step 3: follow"
     status, following = call(me, "GET", "/follows/following")
     assert maya in {p["user_id"] for p in following}
+    status, _ = call(me, "POST", "/follows", json={"user_id": priya})
+    assert status == 201, "step 3: follow Priya too"
     # Priya follows the stranger, so the stranger's repost fans out to her.
     status, _ = call(priya, "POST", "/follows", json={"user_id": me})
     assert status == 201
-    step(3, "follow a local member from the directory")
+    step(3, "follow local members from the directory")
 
     # 4. Post Quick, Update, and Video.
     quick_body = "Coffee line at Highlands Square is short right now."
@@ -311,12 +335,17 @@ def test_member_journey_end_to_end(world):
     status, inbox = call(maya, "GET", "/notifications")
     kinds = {n["kind"] for n in inbox}
     assert {"follow", "like", "comment", "repost"} <= kinds, f"step 7: {kinds}"
-    assert any(not n["read"] for n in inbox)
+    unread = [n for n in inbox if not n["read"]]
+    assert unread
+    status, _ = call(maya, "POST", f"/notifications/{unread[0]['id']}/read")
+    assert status == 200, "step 7: one row read"
+    status, inbox = call(maya, "GET", "/notifications")
+    assert next(n for n in inbox if n["id"] == unread[0]["id"])["read"] is True
     status, _ = call(maya, "POST", "/notifications/read-all")
     assert status == 200
     status, inbox = call(maya, "GET", "/notifications")
     assert inbox and all(n["read"] for n in inbox), "step 7: inbox clears"
-    step(7, "notifications inbox fills and clears")
+    step(7, "notifications inbox fills, one read, then all clear")
 
     # 8. Join a group.
     group_id = world["group"]["id"]
@@ -327,23 +356,58 @@ def test_member_journey_end_to_end(world):
     assert mine and mine[0]["viewer_membership_status"] == "active"
     step(8, "join a group")
 
-    # 9. RSVP a night; the listings index has no RSVP route (named gap).
-    status, listings = call(me, "GET", "/listings")
-    assert status == 200 and listings[0]["attribution_text"], "step 9: listings"
-    status, _ = call(
-        me, "POST", f"/listings/{listings[0]['listing_id']}/rsvps", json={}
-    )
-    assert status in (404, 405), "step 9: listing RSVP is a named gap, not a fake"
+    # 9. Nights: the composite read (TW-1830). Priya joins and RSVPs
+    # first, so the stranger (who follows her) sees her on the card.
     night_id = world["night"]["id"]
+    status, _ = call(priya, "POST", f"/groups/{group_id}/join")
+    assert status == 201
+    status, _ = call(
+        priya, "POST", f"/events/{night_id}/rsvps", json={"event_id": night_id}
+    )
+    assert status == 201
+    status, nights = call(me, "GET", "/nights")
+    assert status == 200, f"step 9: nights {nights}"
+    kinds = [n["kind"] for n in nights]
+    assert "member_event" in kinds and "listing" in kinds, f"step 9: {kinds}"
+    starts = [n["starts_at"] for n in nights]
+    assert starts == sorted(starts), "step 9: sorted by start time"
+    card = next(n for n in nights if n["kind"] == "member_event")
+    assert card["id"] == night_id
+    assert [f["display_name"] for f in card["friends_going"]] == ["Priya Nair"]
+    listing = next(n for n in nights if n["kind"] == "listing")
+    for absent in ("friends_going", "going_count", "viewer_rsvp_status"):
+        assert absent not in listing, f"step 9: listing carries {absent}"
+    assert listing["attribution_text"] and listing["primary_source_url"]
+    status, detail = call(me, "GET", f"/listings/{listing['id']}")
+    assert status == 200 and detail["attribution_text"], "step 9: listing detail"
+    step(9, "nights list both kinds; who's going only on member events")
+
+    # 10. RSVP from the night's detail; cancel; the backend takes no
+    # new RSVP after a withdrawal. Listings have no RSVP route at all.
+    status, event = call(me, "GET", f"/events/{night_id}")
+    assert status == 200 and event["viewer_rsvp"] is None
+    assert [f["display_name"] for f in event["friends_going"]] == ["Priya Nair"]
     status, rsvp = call(
         me, "POST", f"/events/{night_id}/rsvps", json={"event_id": night_id}
     )
-    assert status == 201 and rsvp["status"] in ("going", "requested", "waitlisted"), (
-        f"step 9: rsvp {rsvp}"
+    assert status == 201 and rsvp["status"] in ("going", "requested", "waitlist"), (
+        f"step 10: rsvp {rsvp}"
     )
-    step(9, "RSVP a night (and the listing RSVP gap is named)")
+    status, event = call(me, "GET", f"/events/{night_id}")
+    assert event["viewer_rsvp"]["status"] == rsvp["status"]
+    status, _ = call(me, "POST", f"/rsvps/{rsvp['id']}/withdraw")
+    assert status == 200, "step 10: withdraw"
+    status, event = call(me, "GET", f"/events/{night_id}")
+    assert event["viewer_rsvp"]["status"] == "declined"
+    status, _ = call(
+        me, "POST", f"/events/{night_id}/rsvps", json={"event_id": night_id}
+    )
+    assert status == 409, "step 10: no new RSVP after a withdrawal"
+    status, _ = call(me, "POST", f"/listings/{listing['id']}/rsvps", json={})
+    assert status in (404, 405), "step 10: listings have no RSVP route"
+    step(10, "RSVP a night from its detail, cancel, re-RSVP refused")
 
-    # 10. Report a post (Deshawn's).
+    # 11. Report a post (Deshawn's).
     status, bad = call(
         deshawn,
         "POST",
@@ -366,9 +430,9 @@ def test_member_journey_end_to_end(world):
     assert status == 201, f"step 10: report {report}"
     status, _ = call(me, "GET", "/safety/reports")
     assert status == 403, "step 10: members cannot read the desk queue"
-    step(10, "report a post")
+    step(11, "report a post")
 
-    # 11. Safety Desk: staff claims the case and issues a strike.
+    # 12. Safety Desk (staff): claims the case and issues a strike.
     status, queue = call(staff, "GET", "/safety/reports")
     assert status == 200 and report["id"] in {r["id"] for r in queue}
     status, _ = call(staff, "POST", f"/safety/reports/{report['id']}/claim")
@@ -380,38 +444,51 @@ def test_member_journey_end_to_end(world):
         json={"action": "strike", "reason_category": "threats", "note": "on file"},
     )
     assert status == 201, f"step 11: sanction {sanction}"
-    step(11, "Safety Desk action on the report")
+    step(12, "Safety Desk action on the report")
 
-    # 12. Appeal within the limit, refusal past it.
+    # 13. The appeal screen's read, then filing through it.
+    status, mod = call(deshawn, "GET", "/me/moderation")
+    assert status == 200, f"step 13: moderation {mod}"
+    (action,) = [a for a in mod["actions"] if a["id"] == sanction["id"]]
+    assert action["appeal"]["state"] == "eligible" and action["appeal"]["can_file"]
+    for leak in ("note", "issued_by", "identity_anchor_hash", "reporter_id"):
+        assert leak not in action, f"step 13: moderation read leaks {leak}"
     appeal = {
         "target_type": "sanction",
         "target_id": sanction["id"],
         "statement": "Please review the context.",
     }
     status, filed = call(deshawn, "POST", "/safety/appeals", json=appeal)
-    assert status == 201 and filed["status"] == "submitted", "step 12: appeal"
+    assert status == 201 and filed["status"] == "submitted", "step 13: appeal"
+    status, mod = call(deshawn, "GET", "/me/moderation")
+    (action,) = [a for a in mod["actions"] if a["id"] == sanction["id"]]
+    assert action["appeal"]["state"] == "pending" and not action["appeal"]["can_file"]
+    assert [a["status"] for a in action["my_appeals"]] == ["submitted"]
+    assert "outcome_note" not in action["my_appeals"][0]
     status, _ = call(deshawn, "POST", "/safety/appeals", json=appeal)
-    assert status == 409, "step 12: a second appeal while one is open is refused"
+    assert status == 409, "step 13: a second appeal while one is open is refused"
     status, _ = call(me, "POST", "/safety/appeals", json=appeal)
-    assert status in (403, 404), "step 12: only the subject may appeal"
-    step(12, "appeal within the limit, refusal past it")
+    assert status in (403, 404), "step 13: only the subject may appeal"
+    status, mine = call(me, "GET", "/me/moderation")
+    assert status == 200 and mine["actions"] == [], "step 13: no one else's actions"
+    step(13, "appeal screen: eligible, filed, in, refusal while open")
 
-    # 13. Block severs follows both ways and hides the member.
+    # 14. Block severs follows both ways and hides the member.
     status, _ = call(maya, "POST", "/follows", json={"user_id": me})
     assert status == 201
     status, _ = call(me, "POST", "/blocks", json={"user_id": maya})
-    assert status == 201, "step 13: block"
+    assert status == 201, "step 14: block"
     status, following = call(me, "GET", "/follows/following")
     assert maya not in {p["user_id"] for p in following}
     status, followers = call(me, "GET", "/follows/followers")
     assert maya not in {p["user_id"] for p in followers}
     status, _ = call(me, "GET", f"/profiles/{maya}")
-    assert status == 404, "step 13: blocked profile answers like nobody"
+    assert status == 404, "step 14: blocked profile answers like nobody"
     status, found = call(me, "GET", "/search", params={"q": "maya"})
-    assert status == 200 and found["people"] == [], "step 13: search binds the block"
+    assert status == 200 and found["people"] == [], "step 14: search binds the block"
     status, _ = call(me, "POST", "/follows", json={"user_id": maya})
-    assert status == 404, "step 13: cannot re-follow across a block"
-    step(13, "block severs follows and hides the member")
+    assert status == 404, "step 14: cannot re-follow across a block"
+    step(14, "block severs follows and hides the member")
 
     assert passed == JOURNEY_STEPS
 
@@ -445,4 +522,4 @@ def test_harness_reaches_the_router_not_a_422(world):
 
 
 def test_journey_steps_are_named_once():
-    assert len(JOURNEY_STEPS) == len(set(JOURNEY_STEPS)) == 13
+    assert len(JOURNEY_STEPS) == len(set(JOURNEY_STEPS)) == 14

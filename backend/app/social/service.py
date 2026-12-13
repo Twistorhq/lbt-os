@@ -1178,7 +1178,162 @@ def get_event(db, viewer_user_id: UUID, event_id: UUID, *, now=None) -> dict:
     group = _fetch_one(db, "rsn_groups", id=event["group_id"])
     if group is None or not _can_view_event(db, ctx, event, group):
         raise NotFoundError()
-    return _event_out(db, event, group, ctx)
+    # TW-1828 finish: the member-event detail the night page reads.
+    # The social layer is computed only after the visibility check.
+    out = _event_out(db, event, group, ctx)
+    out.update(_event_social(db, event, group, ctx, _resolve_now(now)))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Nights (TW-1828 finish): one list of upcoming nights over the two
+# event kinds, fitted to the TW-1830 settlement.
+#
+# rsn_events (member-hosted) and evt_gold_listings (the ingested
+# index) are SIBLING kinds. They are never merged into one store and
+# never share a bare id: every card carries kind, and the client keys
+# it as kind:id. Each kind keeps its own canonical detail read:
+# kind "member_event" details through GET /social/events/{id},
+# kind "listing" through GET /social/listings/{listing_id}.
+#
+# The list applies each domain's OWN visibility rule before merging
+# (_can_view_event for member events, list_listings' _listing_visible
+# for listings), drops ended entries, and sorts by start time.
+#
+# Shared card fields: kind, id, title, starts_at, ends_at,
+# venue_label, city. Kind-specific fields stay with their kind:
+# - member_event: group, host, going_count, friends_going, the
+#   viewer's own RSVP. RSVP and social proof live only here.
+# - listing: neighborhood, band label, attribution, and the source
+#   link. Listings have no native RSVP by design, and the
+#   friends_going field is ABSENT on listing cards (never inferred).
+#
+# Who's going (member events only) names a member only when ALL hold:
+# - their RSVP is 'going';
+# - the viewer follows them (a "people you follow" read, not an
+#   attendee list);
+# - their profile exists with show_attendance_default on (the
+#   member's own setting, rsn_profiles, migration v1);
+# - no block between them and the viewer, and they are not banned;
+# - they are not the viewer.
+# It is computed only after the event passed the viewer's visibility
+# check. Everyone else counts only toward going_count, which the
+# event detail already exposes. Display names only, no other field.
+# ---------------------------------------------------------------------------
+
+NIGHT_DEFAULT_SPAN = timedelta(hours=6)
+FRIENDS_GOING_SHOWN = 5
+
+
+def _night_over(event: dict, now: datetime) -> bool:
+    ends = _parse_ts(event.get("ends_at"))
+    if ends is None:
+        starts = _parse_ts(event.get("starts_at"))
+        if starts is None:
+            return False
+        ends = starts + NIGHT_DEFAULT_SPAN
+    return ends < now
+
+
+def _friends_going(db, ctx: MemberContext, event: dict) -> tuple[list[dict], int]:
+    following = {
+        r["followee_id"] for r in _fetch(db, "rsn_follows", follower_id=ctx.user_id)
+    }
+    shown: list[dict] = []
+    for rsvp in _fetch(db, "rsn_rsvps", event_id=str(event["id"])):
+        uid = str(rsvp.get("user_id"))
+        if rsvp.get("status") != "going" or uid == ctx.user_id:
+            continue
+        if uid not in following:
+            continue
+        profile = _fetch_one(db, "rsn_profiles", user_id=uid)
+        if profile is None or not profile.get("show_attendance_default", True):
+            continue
+        if _blocked_between(db, ctx.user_id, uid):
+            continue
+        if get_member_context(db, uid).banned:
+            continue
+        shown.append({"user_id": uid, "display_name": profile["display_name"]})
+    shown.sort(key=lambda p: p["display_name"].lower())
+    return shown[:FRIENDS_GOING_SHOWN], len(shown)
+
+
+def _event_social(db, event: dict, group: dict, ctx: MemberContext, now) -> dict:
+    """The member-event extras the night surfaces read, layered on the
+    canonical _event_out. Call only after _can_view_event passed."""
+    friends, friends_count = _friends_going(db, ctx, event)
+    host_profile = _fetch_one(db, "rsn_profiles", user_id=event["host_user_id"])
+    return {
+        "group_name": group["name"],
+        "host_display_name": host_profile["display_name"] if host_profile else None,
+        "friends_going": friends,
+        "friends_going_count": friends_count,
+        "has_ended": _night_over(event, now),
+    }
+
+
+def _member_event_card(db, event: dict, group: dict, ctx: MemberContext, now) -> dict:
+    detail = _event_out(db, event, group, ctx)
+    social = _event_social(db, event, group, ctx, now)
+    rsvp = detail.get("viewer_rsvp")
+    return {
+        "kind": "member_event",
+        "id": event["id"],
+        "title": event["title"],
+        "starts_at": detail["starts_at"],
+        "ends_at": detail["ends_at"],
+        "venue_label": detail.get("venue_name"),
+        "city": group["metro"],
+        "group_id": group["id"],
+        "group_name": social["group_name"],
+        "host_display_name": social["host_display_name"],
+        "is_host": detail["is_host"],
+        "going_count": detail["going_count"],
+        "friends_going": social["friends_going"],
+        "friends_going_count": social["friends_going_count"],
+        "viewer_rsvp_status": rsvp["status"] if rsvp else None,
+    }
+
+
+def _listing_night_card(card: dict) -> dict:
+    # No friends_going / going_count / RSVP keys: listings carry no
+    # native RSVP, and social proof is never inferred for them.
+    return {
+        "kind": "listing",
+        "id": card["listing_id"],
+        "title": card["title"],
+        "starts_at": card["starts_at"],
+        "ends_at": card["ends_at"],
+        "venue_label": card.get("venue_name"),
+        "city": card.get("city"),
+        "neighborhood": card.get("neighborhood"),
+        "band_label": card.get("band_label"),
+        "attribution_text": card.get("attribution_text"),
+        "primary_source_url": card.get("primary_source_url"),
+    }
+
+
+def list_nights(db, viewer_user_id: UUID, *, now=None) -> list[dict]:
+    """Upcoming nights of both kinds the viewer may see, soonest first.
+    Ghost-town viewers see no member events (Section 5.11) but keep
+    the listings their band allows, exactly as list_listings rules."""
+    ctx = get_member_context(db, viewer_user_id)
+    _require_not_banned(ctx)
+    now = _resolve_now(now)
+    cards: list[dict] = []
+    if not ctx.is_skeleton:
+        groups = {g["id"]: g for g in _fetch(db, "rsn_groups")}
+        for event in _fetch(db, "rsn_events"):
+            if event.get("status") != "published" or _night_over(event, now):
+                continue
+            group = groups.get(event["group_id"])
+            if group is None or not _can_view_event(db, ctx, event, group):
+                continue
+            cards.append(_member_event_card(db, event, group, ctx, now))
+    for card in list_listings(db, viewer_user_id, now=now):
+        cards.append(_listing_night_card(card))
+    cards.sort(key=lambda c: (_parse_ts(c["starts_at"]) or now, c["kind"], c["id"]))
+    return cards
 
 
 def set_event_location(
@@ -5381,6 +5536,47 @@ def _appeal_or_404(db, appeal_id) -> dict:
     return appeal
 
 
+def _appeal_position(existing_appeals: list[dict], now: datetime) -> dict:
+    """Where a target stands for a new appeal (TW-945 item 2): one
+    pending appeal blocks another; a decided appeal may be re-filed
+    at most once (APPEAL_MAX_PER_TARGET in total) and only after
+    APPEAL_REFILE_COOLDOWN from the most recent decision. States:
+    pending, limit_reached, cooldown (with next_eligible_at), eligible.
+    Whether the target itself is still appealable (active sanction,
+    unlifted ban) is the caller's check."""
+    decided = [
+        a for a in existing_appeals if a.get("status") in safety.DECIDED_APPEAL_STATUSES
+    ]
+    base = {
+        "appeals_decided": len(decided),
+        "appeals_max": safety.APPEAL_MAX_PER_TARGET,
+        "decided_at": None,
+        "next_eligible_at": None,
+    }
+    if any(a.get("status") in ("submitted", "under_review") for a in existing_appeals):
+        return {**base, "state": "pending"}
+    if len(decided) >= safety.APPEAL_MAX_PER_TARGET:
+        return {**base, "state": "limit_reached"}
+    if decided:
+        decided_times = [
+            ts
+            for a in decided
+            if (ts := _parse_ts(a.get("decided_at")) or _parse_ts(a.get("created_at")))
+            is not None
+        ]
+        decided_at = max(decided_times, default=None)
+        if decided_at is not None:
+            refiling_at = decided_at + safety.APPEAL_REFILE_COOLDOWN
+            if now < refiling_at:
+                return {
+                    **base,
+                    "state": "cooldown",
+                    "decided_at": decided_at,
+                    "next_eligible_at": refiling_at,
+                }
+    return {**base, "state": "eligible"}
+
+
 def create_appeal(
     db, appellant_id: UUID, payload: models.AppealCreate, *, now=None
 ) -> dict:
@@ -5412,37 +5608,25 @@ def create_appeal(
         anchor = target.get("identity_anchor_hash")
     now = _resolve_now(now)
     existing_appeals = _fetch(db, "rsn_appeals", target_id=str(payload.target_id))
-    for existing in existing_appeals:
-        if existing.get("status") in ("submitted", "under_review"):
-            raise ConflictError("an appeal is already pending for this target")
-    # TW-945 item 2: re-file limit + cooldown. A decided appeal may
-    # be re-filed at most once (APPEAL_MAX_PER_TARGET total appeals
-    # per target), and only after APPEAL_REFILE_COOLDOWN has run
-    # from the most recent decision.
-    decided = [
-        a for a in existing_appeals if a.get("status") in safety.DECIDED_APPEAL_STATUSES
-    ]
-    if len(decided) >= safety.APPEAL_MAX_PER_TARGET:
+    # TW-945 item 2 (re-file limit + cooldown), enforced through the
+    # same helper the member's own moderation read uses (TW-1828
+    # finish), so the appeal screen and this refusal cannot disagree.
+    position = _appeal_position(existing_appeals, now)
+    if position["state"] == "pending":
+        raise ConflictError("an appeal is already pending for this target")
+    if position["state"] == "limit_reached":
         raise ConflictError(
             "appeal limit reached for this target: a target may be "
             f"appealed at most {safety.APPEAL_MAX_PER_TARGET} times"
         )
-    if decided:
-        decided_times = [
-            ts
-            for a in decided
-            if (ts := _parse_ts(a.get("decided_at")) or _parse_ts(a.get("created_at")))
-            is not None
-        ]
-        decided_at = max(decided_times, default=None)
-        if decided_at is not None:
-            refiling_at = decided_at + safety.APPEAL_REFILE_COOLDOWN
-            if now < refiling_at:
-                raise ConflictError(
-                    "appeal re-file cooldown: this target was decided on "
-                    f"{decided_at.date().isoformat()} and may be appealed "
-                    f"again on or after {refiling_at.date().isoformat()}"
-                )
+    if position["state"] == "cooldown":
+        decided_at = position["decided_at"]
+        refiling_at = position["next_eligible_at"]
+        raise ConflictError(
+            "appeal re-file cooldown: this target was decided on "
+            f"{decided_at.date().isoformat()} and may be appealed "
+            f"again on or after {refiling_at.date().isoformat()}"
+        )
     sla = safety.appeal_sla(now)
     row = _insert(
         db,
@@ -5475,6 +5659,92 @@ def create_appeal(
         now=now,
     )
     return _appeal_out(row)
+
+
+# ---------------------------------------------------------------------------
+# The member's own moderation read (TW-1828 finish): the appeal screen.
+#
+# A member sees the moderation actions that bind them (their own
+# sanctions; bans on their identity anchor) in the SUBJECT-SAFE
+# projections only (_sanction_out_subject / _ban_out_subject: never
+# the staff note, never issued_by, never the anchor), each with its
+# appeal position from _appeal_position (the rule create_appeal
+# enforces) and the member's own appeals on it in a member-safe shape
+# (status and dates; never the assignee, the decider, or the staff
+# outcome note). Never the reporter, never the report text.
+#
+# Like create_appeal, this read deliberately does NOT require voice
+# or refuse banned members: the people who most need to appeal are
+# exactly the ones a sanction or ban has silenced. Each read is
+# audited, as the disclosure read is.
+# ---------------------------------------------------------------------------
+
+
+def _appeal_out_member(row: dict) -> dict:
+    return {
+        "id": row["id"],
+        "status": row["status"],
+        "statement": row["statement"],
+        "created_at": _iso(row.get("created_at")),
+        "ack_at": _iso(row.get("ack_at")),
+        "sla_due_at": _iso(row.get("sla_due_at")),
+        "decided_at": _iso(row.get("decided_at")),
+    }
+
+
+def _position_out(position: dict, appealable: bool) -> dict:
+    state = position["state"] if appealable else "not_appealable"
+    return {
+        "state": state,
+        "can_file": state == "eligible",
+        "appeals_decided": position["appeals_decided"],
+        "appeals_max": position["appeals_max"],
+        "next_eligible_at": (
+            position["next_eligible_at"].isoformat()
+            if state == "cooldown" and position["next_eligible_at"]
+            else None
+        ),
+    }
+
+
+def my_moderation(db, user_id: UUID, *, now=None) -> dict:
+    ctx = get_member_context(db, user_id, now=now)
+    now = _resolve_now(now)
+    groups = {g["id"]: g for g in _fetch(db, "rsn_groups")}
+    actions: list[dict] = []
+
+    def _with_appeals(kind: str, row: dict, projection: dict, appealable: bool):
+        appeals = _fetch(db, "rsn_appeals", target_id=str(row["id"]))
+        mine = [a for a in appeals if a.get("appellant_user_id") == ctx.user_id]
+        mine.sort(key=lambda a: str(a.get("created_at") or ""))
+        group = groups.get(str(row.get("group_id"))) if row.get("group_id") else None
+        actions.append(
+            {
+                "target_type": kind,
+                **projection,
+                "group_name": group["name"] if group else None,
+                "appeal": _position_out(_appeal_position(appeals, now), appealable),
+                "my_appeals": [_appeal_out_member(a) for a in mine],
+            }
+        )
+
+    for row in _fetch(db, "rsn_sanctions", user_id=ctx.user_id):
+        expires = _parse_ts(row.get("expires_at"))
+        live = row.get("status") == "active" and (expires is None or expires > now)
+        _with_appeals("sanction", row, _sanction_out_subject(row), live)
+    if ctx.anchor_hash:
+        for row in _fetch(db, "rsn_bans", identity_anchor_hash=ctx.anchor_hash):
+            _with_appeals(
+                "ban", row, _ban_out_subject(row), row.get("lifted_at") is None
+            )
+    actions.sort(
+        key=lambda a: str(a.get("created_at") or a.get("issued_at") or ""),
+        reverse=True,
+    )
+    _audit(
+        db, ctx.user_id, "moderation.self_viewed", f"member:{ctx.user_id}", "", now=now
+    )
+    return {"actions": actions}
 
 
 def list_appeals(

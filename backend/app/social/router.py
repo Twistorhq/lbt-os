@@ -370,6 +370,19 @@ def create_event(
     return _call(service.create_event, db, UUID(claims["sub"]), payload)
 
 
+@router.get("/nights")
+@limiter.limit("300/minute")
+def list_nights(
+    request: Request,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    # TW-1828 finish: the composite nights read (TW-1830 settlement).
+    # Member events and listings stay sibling kinds; each card names
+    # its kind and details through its own canonical route.
+    return _call(service.list_nights, db, UUID(claims["sub"]))
+
+
 @router.get("/events/{event_id}")
 @limiter.limit("300/minute")
 def get_event(
@@ -932,6 +945,18 @@ def create_appeal(
     db: Client = Depends(get_db),
 ):
     return _call(service.create_appeal, db, UUID(claims["sub"]), payload)
+
+
+@router.get("/me/moderation")
+@limiter.limit("120/minute")
+def get_my_moderation(
+    request: Request,
+    claims: dict = Depends(_verified_claims),
+    db: Client = Depends(get_db),
+):
+    # TW-1828 finish: the member's own appeal screen read. Subject-safe
+    # projections and appeal positions only; never staff internals.
+    return _call(service.my_moderation, db, UUID(claims["sub"]))
 
 
 @router.get("/safety/appeals")

@@ -44,6 +44,15 @@ const EXPECTED_METHODS = [
   'searchSocial',
   'undoRepost',
   'fetchPost',
+  'fetchNights',
+  'fetchListing',
+  'fetchEvent',
+  'rsvpEvent',
+  'withdrawRsvp',
+  'fetchMyModeration',
+  'fileAppeal',
+  'saveMyProfile',
+  'fetchMyProfileSettings',
   'markNotificationRead',
   'reportPost',
   'blockMember',
@@ -232,5 +241,64 @@ describe('TW-1828 member actions on the demo client', () => {
     })
     const client = createDemoFeedClient('u-jordan', http)
     await expect(client.searchSocial('alex')).resolves.toEqual({ status: 'error' })
+  })
+})
+
+describe('TW-1828 finish routes on the demo client', () => {
+  it('nights, event, RSVP, withdraw, moderation, appeal, and profile hit their real routes', async () => {
+    const profileRow = {
+      user_id: 'u-jordan',
+      display_name: 'Jordan',
+      bio: null,
+      avatar_ref: 'https://media.example.invalid/a.png',
+      home_metro: 'denver',
+      locale: 'es',
+      show_attendance_default: true,
+      show_standing_default: false,
+    }
+    const http = stubClient(async (method, path) => {
+      if (method === 'get' && path === '/social/nights') return { status: 200, data: [] }
+      if (method === 'get' && path === '/social/events/e-1') {
+        return { status: 200, data: { id: 'e-1', title: 'Night', going_count: 1 } }
+      }
+      if (method === 'post' && path === '/social/events/e-1/rsvps') return { status: 201, data: {} }
+      if (method === 'post' && path === '/social/rsvps/r-1/withdraw') return { status: 200, data: {} }
+      if (method === 'get' && path === '/social/me/moderation') {
+        return { status: 200, data: { actions: [] } }
+      }
+      if (method === 'post' && path === '/social/safety/appeals') return { status: 201, data: {} }
+      if (method === 'get' && path === '/social/profiles/me') return { status: 200, data: profileRow }
+      if (method === 'put' && path === '/social/profiles/me') return { status: 200, data: profileRow }
+      if (method === 'get' && path === '/social/profiles/u-jordan') {
+        return { status: 200, data: { ...profileRow, follower_count: 0, following_count: 0 } }
+      }
+      if (method === 'get' && path === '/social/listings/l%201') return { status: 404 }
+      throw new Error(`unexpected ${method} ${path}`)
+    })
+    http.put = async (path, arg) => {
+      http.calls.push({ method: 'put', path, arg })
+      return { status: 200, data: profileRow }
+    }
+    const client = createDemoFeedClient('u-jordan', http)
+    await expect(client.fetchNights()).resolves.toEqual([])
+    await expect(client.rsvpEvent('e-1')).resolves.toMatchObject({ status: 'ready' })
+    await expect(client.withdrawRsvp('r-1', 'e-1')).resolves.toMatchObject({ status: 'ready' })
+    await expect(client.fileAppeal({ targetType: 'sanction', targetId: 's-1', statement: 'x' }))
+      .resolves.toMatchObject({ status: 'filed' })
+    await client.saveMyProfile({ displayName: 'Jordan R.', bio: '', homeMetro: 'denver', showAttendance: false })
+    const put = http.calls.find((c) => c.method === 'put')
+    // The PUT replaces the row: picture, locale, and the standing
+    // setting are carried through from the read, never dropped.
+    expect(put.arg).toEqual({
+      display_name: 'Jordan R.',
+      bio: null,
+      avatar_ref: 'https://media.example.invalid/a.png',
+      home_metro: 'denver',
+      locale: 'es',
+      show_attendance_default: false,
+      show_standing_default: false,
+    })
+    const rsvpCall = http.calls.find((c) => c.path === '/social/events/e-1/rsvps')
+    expect(rsvpCall.arg).toEqual({ event_id: 'e-1' })
   })
 })

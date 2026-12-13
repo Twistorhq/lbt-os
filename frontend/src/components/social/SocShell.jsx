@@ -231,7 +231,6 @@ export default function SocShell({
                 <a href="/social/video" onClick={() => setMenuOpen(false)}>
                   {s.videoTitle}
                 </a>
-                {accountMenuExtra}
                 <button
                   type="button"
                   className="soc-topbar__menu-item"
@@ -240,6 +239,18 @@ export default function SocShell({
                 >
                   {dark ? s.themeLight : s.themeDark}
                 </button>
+                {/* Items marked data-closes-menu (panel openers) close the
+                    menu on tap; the avatar editor's controls do not. */}
+                <div
+                  className="soc-topbar__menu-extra"
+                  onClick={(e) => {
+                    if (e.target.closest && e.target.closest('[data-closes-menu]')) {
+                      setMenuOpen(false)
+                    }
+                  }}
+                >
+                  {accountMenuExtra}
+                </div>
               </div>
             ) : null}
           </div>

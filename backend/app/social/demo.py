@@ -373,6 +373,85 @@ def seed_demo_db(now: datetime | None = None) -> tuple[DemoDb, list[dict]]:
     service.repost_post(
         db, UUID(priya), UUID(quick["id"]), now=now - timedelta(minutes=25)
     )
+    # TW-1828 finish: a seeded VIDEO repost. Maya reposts Deshawn's
+    # clip, so Tomas (who follows Maya) gets both the original and the
+    # fan-out entry in his local video feed: two entries, one post id.
+    # That is the case per-entry playback identity has to get right.
+    service.repost_post(
+        db, UUID(maya), UUID(video["id"]), now=now - timedelta(minutes=15)
+    )
+
+    # A member-hosted night in the group (TW-1828 follow-up), so the
+    # night page has a real event to show: Maya hosts, Deshawn and
+    # Priya are going. Non-members see it once they join the group.
+    porch = service.create_event(
+        db,
+        UUID(maya),
+        models.EventCreate(
+            group_id=UUID(group["id"]),
+            title="Porch swap night",
+            description="Bring starts, cuttings, or extra jars. Take what you need.",
+            starts_at=now + timedelta(days=2, hours=1),
+            ends_at=now + timedelta(days=2, hours=3),
+            min_tier_view="verified",
+            min_tier_rsvp="verified",
+            min_age_band="age_18_plus",
+            venue_type="venue",
+            audience_scope="group",
+        ),
+        now=now - timedelta(days=1),
+    )
+    service.set_event_location(
+        db,
+        UUID(maya),
+        UUID(porch["id"]),
+        models.EventLocationIn(
+            venue_name="Highland Square gazebo",
+            street_address="3200 W 32nd Ave, Denver, CO",
+            latitude=39.7621,
+            longitude=-105.0295,
+            arrival_instructions="Look for the green folding tables.",
+        ),
+        now=now - timedelta(days=1),
+    )
+    for uid in (deshawn, priya):
+        service.request_rsvp(
+            db,
+            UUID(uid),
+            models.RsvpCreate(event_id=UUID(porch["id"])),
+            now=now - timedelta(hours=20),
+        )
+
+    # TW-1828 finish: one moderation action, so the appeal screen has
+    # something real to show. A desk staff identity (seeded here, NOT in
+    # the member switcher) works a demo report against Deshawn and issues
+    # a strike through the real Safety Desk service path. Demo data only.
+    desk = _seed_member(db)
+    db.seed("rsn_safety_staff", {"user_id": desk, "role": "staff", "status": "active"})
+    demo_report = service.create_report(
+        db,
+        UUID(maya),
+        models.ReportCreate(
+            target_type="post",
+            target_id=UUID(quick["id"]),
+            subject_user_id=UUID(deshawn),
+            category="harassment",
+            description="Demo report for the appeal screen (demo data).",
+        ),
+        now=now - timedelta(hours=4),
+    )
+    service.claim_report(
+        db, UUID(desk), UUID(demo_report["id"]), now=now - timedelta(hours=3)
+    )
+    service.issue_sanction(
+        db,
+        UUID(desk),
+        UUID(demo_report["id"]),
+        models.SanctionCreate(
+            action="strike", reason_category="harassment", note="Demo strike."
+        ),
+        now=now - timedelta(hours=3),
+    )
 
     nye = datetime(2026, 12, 31, 20, 0, tzinfo=timezone.utc)
     db.seed(

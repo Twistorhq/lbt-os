@@ -527,3 +527,134 @@ export const FIXTURE_FORMAT_POSTS = [
     comment_count: 0,
   },
 ]
+
+
+/**
+ * Nights (TW-1828 finish): the composite read over two SIBLING kinds
+ * (TW-1830 settlement). Every card keeps its kind, and `key` is
+ * kind:id so a member event and a listing can never collide. Shared
+ * fields first; kind-specific fields only on their kind. A listing
+ * card never carries friendsGoing, goingCount, or an RSVP status: the
+ * fields are ABSENT (undefined), not empty, so no surface can imply
+ * social proof or an RSVP that does not exist.
+ */
+export function normalizeNight(raw) {
+  if (!isRecord(raw)) return null
+  const kind = str(raw.kind)
+  const id = str(raw.id)
+  const title = str(raw.title)
+  if (!id || !title || (kind !== 'member_event' && kind !== 'listing')) return null
+  const shared = {
+    kind,
+    id,
+    key: `${kind}:${id}`,
+    title,
+    startsAt: str(raw.starts_at),
+    endsAt: str(raw.ends_at),
+    venueLabel: str(raw.venue_label),
+    city: str(raw.city),
+  }
+  if (kind === 'listing') {
+    return {
+      ...shared,
+      neighborhood: str(raw.neighborhood),
+      bandLabel: str(raw.band_label),
+      attributionText: str(raw.attribution_text),
+      sourceUrl: str(raw.primary_source_url),
+    }
+  }
+  return {
+    ...shared,
+    groupId: str(raw.group_id),
+    groupName: str(raw.group_name),
+    hostName: str(raw.host_display_name),
+    isHost: raw.is_host === true,
+    goingCount: count(raw.going_count),
+    friendsGoing: normalizeFriendsGoing(raw.friends_going),
+    friendsGoingCount: count(raw.friends_going_count),
+    viewerRsvpStatus: str(raw.viewer_rsvp_status),
+  }
+}
+
+export function normalizeNights(raw) {
+  if (!Array.isArray(raw)) return null
+  return raw.map(normalizeNight).filter((n) => n !== null)
+}
+
+function normalizeFriendsGoing(raw) {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((f) => isRecord(f) && str(f.user_id) && str(f.display_name))
+    .map((f) => ({ userId: str(f.user_id), displayName: str(f.display_name) }))
+}
+
+/** Member-event detail (GET /social/events/{id}) for the night page. */
+export function normalizeEventDetail(raw) {
+  if (!isRecord(raw)) return null
+  const id = str(raw.id)
+  const title = str(raw.title)
+  if (!id || !title) return null
+  const rsvp = isRecord(raw.viewer_rsvp)
+    ? { id: str(raw.viewer_rsvp.id), status: str(raw.viewer_rsvp.status) }
+    : null
+  return {
+    kind: 'member_event',
+    id,
+    title,
+    description: str(raw.description),
+    startsAt: str(raw.starts_at),
+    endsAt: str(raw.ends_at),
+    rsvpOpensAt: str(raw.rsvp_opens_at),
+    capacity: typeof raw.capacity === 'number' ? raw.capacity : null,
+    goingCount: count(raw.going_count),
+    venueType: str(raw.venue_type),
+    venueLabel: str(raw.venue_name),
+    city: str(raw.coarse_area),
+    bandLabel: str(raw.band_label),
+    status: str(raw.status),
+    isHost: raw.is_host === true,
+    viewerRsvp: rsvp && rsvp.id ? rsvp : null,
+    groupId: str(raw.group_id),
+    groupName: str(raw.group_name),
+    hostName: str(raw.host_display_name),
+    friendsGoing: normalizeFriendsGoing(raw.friends_going),
+    friendsGoingCount: count(raw.friends_going_count),
+    hasEnded: raw.has_ended === true,
+  }
+}
+
+/** The member's own moderation read (GET /social/me/moderation). */
+export function normalizeModeration(raw) {
+  if (!isRecord(raw) || !Array.isArray(raw.actions)) return null
+  return raw.actions
+    .filter((a) => isRecord(a) && str(a.id) && isRecord(a.appeal))
+    .map((a) => ({
+      id: str(a.id),
+      targetType: a.target_type === 'ban' ? 'ban' : 'sanction',
+      level: str(a.level),
+      scope: str(a.scope),
+      reasonCategory: str(a.reason_category),
+      groupName: str(a.group_name),
+      createdAt: str(a.created_at) || str(a.issued_at),
+      expiresAt: str(a.expires_at),
+      appeal: {
+        state: str(a.appeal.state) || 'not_appealable',
+        canFile: a.appeal.can_file === true,
+        appealsDecided: count(a.appeal.appeals_decided),
+        appealsMax: count(a.appeal.appeals_max),
+        nextEligibleAt: str(a.appeal.next_eligible_at),
+      },
+      myAppeals: Array.isArray(a.my_appeals)
+        ? a.my_appeals
+            .filter((x) => isRecord(x) && str(x.id))
+            .map((x) => ({
+              id: str(x.id),
+              status: str(x.status),
+              statement: str(x.statement),
+              createdAt: str(x.created_at),
+              slaDueAt: str(x.sla_due_at),
+              decidedAt: str(x.decided_at),
+            }))
+        : [],
+    }))
+}

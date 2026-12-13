@@ -125,16 +125,16 @@ describe('SocShell (TW-1826)', () => {
     await screen.findByText('Tonight in your metro')
     const tonight = document.getElementById('soc-tonight')
     expect(tonight).not.toBeNull()
-    const card = within(tonight).getByRole('link', {
+    // TW-1828 finish (card spec): a Tonight card opens the listing
+    // detail in the app; the detail's source link is the one outbound
+    // action. The strip carries attribution and never an RSVP.
+    const card = await within(tonight).findByRole('button', {
       name: /Winter Lights at the Botanic Gardens/,
     })
-    expect(card).toHaveAttribute(
-      'href',
-      'https://example.invalid/listing-fixture-1',
-    )
     expect(
       within(tonight).getByText('Listed by Denver Botanic Gardens'),
     ).toBeInTheDocument()
+    expect(within(tonight).queryByRole('button', { name: "I'm going" })).toBeNull()
 
     expect(screen.getByText('Happening near you')).toBeInTheDocument()
     const people = document.getElementById('soc-people')
@@ -146,6 +146,11 @@ describe('SocShell (TW-1826)', () => {
     expect(
       within(safety).getByText(/alerts the first contact you added/),
     ).toBeInTheDocument()
+
+    fireEvent.click(card)
+    const source = await screen.findByRole('link', { name: 'See it on the source' })
+    expect(source).toHaveAttribute('href', 'https://example.invalid/listing-fixture-1')
+    expect(screen.queryByRole('button', { name: "I'm going" })).toBeNull()
   })
 
   it('opens the account menu from the avatar with the member identity', async () => {
