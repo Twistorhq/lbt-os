@@ -19,6 +19,7 @@ class _FakeQuery:
         self._filters = {}
         self._limit = None
         self._insert_row = None
+        self._desc = False
 
     def insert(self, row):
         self._insert_row = row
@@ -31,7 +32,8 @@ class _FakeQuery:
         self._filters[key] = value
         return self
 
-    def order(self, *_args, **_kwargs):
+    def order(self, *_args, **kwargs):
+        self._desc = kwargs.get("desc", False)
         return self
 
     def limit(self, value):
@@ -49,9 +51,9 @@ class _FakeQuery:
             for r in self._table.rows
             if all(r.get(k) == v for k, v in self._filters.items())
         ]
-        rows = sorted(rows, key=lambda r: r["recorded_at"])
+        rows = sorted(rows, key=lambda r: r["recorded_at"], reverse=self._desc)
         if self._limit is not None:
-            rows = rows[-self._limit :]
+            rows = rows[: self._limit]
         return type("R", (), {"data": rows})()
 
 
@@ -118,3 +120,15 @@ def test_default_store_is_memory_outside_production(monkeypatch):
     store = service.get_default_store()
     assert isinstance(store, service.AuditStore)
     monkeypatch.setattr(service, "_default_store", None)
+
+
+def test_supabase_store_list_returns_newest_n_like_memory():
+    client = _FakeClient()
+    store = SupabaseAuditStore(client=client)
+    for i in range(5):
+        rec = _record()
+        rec.audit_id = f"id-{i}"
+        rec.recorded_at = f"2026-12-13T15:0{i}:00+00:00"
+        store.append(rec)
+    listed = store.list(org_id="org-1", limit=2)
+    assert [r.audit_id for r in listed] == ["id-3", "id-4"]

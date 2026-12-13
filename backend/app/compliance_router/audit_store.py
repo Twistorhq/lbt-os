@@ -43,7 +43,8 @@ class SupabaseAuditStore:
         query = self._client.table(TABLE).select("*")
         if org_id is not None:
             query = query.eq("org_id", org_id)
-        result = query.order("recorded_at", desc=False).limit(limit).execute()
+        result = query.order("recorded_at", desc=True).limit(limit).execute()
+        rows = list(reversed(result.data or []))
         return [
             AuditRecord(
                 audit_id=row["id"],
@@ -56,5 +57,5 @@ class SupabaseAuditStore:
                 rule_table_id=row["rule_table_id"],
                 rule_table_version=row["rule_table_version"],
             )
-            for row in (result.data or [])
+            for row in rows
         ]
