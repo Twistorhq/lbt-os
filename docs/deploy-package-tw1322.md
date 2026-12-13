@@ -2,18 +2,24 @@
 
 Prepared by Twistor Holdings LLC
 
-Status: **NOT YET PROD-READY — staged, fixes on branch awaiting
-gates.** Everything in this package is staged and verified locally.
-Nothing has been deployed, no Fly app has been created, and no secret
-value appears in this document or in the repo.
+Status (updated TW-1861, Dec 13, 2026): **PROD-READY, NOT LIVE.**
+The TW-1322 backend and frontend merges landed Nov 24, 2026 (Rosa
+PASS, Rex re-probe clean), and the Denver compliance router merged
+Dec 11, 2026 (TW-1851). Verified Dec 13, 2026: origin/main at
+b9b4f60, `https://twistor-trades-backend.fly.dev/health` does not
+resolve, so no Fly app exists yet and nothing is deployed. The
+remaining path to a paying shop is the founder steps in section 3
+plus the compliance-router pre-launch gates in
+`docs/evidence/TW-1861-trades-readiness.md`. No secret value appears
+in this document or in the repo.
 
 Rex's adversarial audit (TW-1322) found three launch-blocking
 identity wedges (TW-1323 F1 critical, TW-1324 F2, TW-1325 F3) plus
 two smaller findings (TW-1326 F4, TW-1327 F5). All five are FIXED on
 branch `dre/tw-1322-prod-ready` with probe-shaped tests (17 new
-tests, full suite green). The verdict stays NOT YET until Rosa
-gates the branch and Rex re-probes F1–F4 on the patched code. Only
-then does this become "prod ready, awaiting founder deploy word."
+tests, full suite green). Rosa gated and Rex re-probed clean;
+both merges landed Nov 24, 2026. State: prod ready, awaiting
+founder deploy word.
 
 Supersedes the Fly/secrets sections of `docs/deployment.md`, which
 still describe the retired legacy plan prices and the old app name.
@@ -189,8 +195,8 @@ WHERE relname IN (
 - [x] Signup → trial → first-job persistence proven locally (TW-1322 tests, incl. mid-signup failure recovery)
 - [x] Stripe webhook sync defect found and fixed (TW-1322; trials/payments now actually sync — see ticket)
 - [x] Rex F1–F5 fixed on branch with probe-shaped tests (TW-1323–TW-1327; 17 tests, full suite green, zero regressions)
-- [ ] Rosa gate on branch `dre/tw-1322-prod-ready`
-- [ ] Rex re-probe of F1–F4 on the patched code
+- [x] Rosa gate on branch `dre/tw-1322-prod-ready` (passed, merged Nov 24, 2026)
+- [x] Rex re-probe of F1–F4 on the patched code (clean, merged Nov 24, 2026)
 - [x] Fly app name chosen and collision state re-verified (`twistor-trades-backend`)
 - [x] `fly.toml` staged with the new app name
 - [x] 10 secrets enumerated by name with sources (section 2)
@@ -202,6 +208,5 @@ WHERE relname IN (
 - [ ] Founder: `flyctl deploy` on his word (step 6)
 - [ ] Post-deploy smoke pass: /health, one signup → trial → first lead
 
-**State: NOT YET prod-ready — fixes staged on branch, awaiting
-Rosa gate + Rex re-probe (TW-1323–TW-1327). After those close:
-prod ready, awaiting founder deploy word.**
+**State: prod-ready, not live. Awaiting founder deploy word and
+the section 3 founder steps.**

@@ -20,3 +20,20 @@ CREATE INDEX IF NOT EXISTS idx_compliance_routing_audit_org
     ON compliance_routing_audit (org_id, recorded_at DESC);
 
 ALTER TABLE compliance_routing_audit ENABLE ROW LEVEL SECURITY;
+
+-- TW-1861 Rex C1: append-only enforced in the database, not by
+-- convention. Updates and deletes raise for every role.
+CREATE OR REPLACE FUNCTION compliance_routing_audit_append_only()
+RETURNS TRIGGER AS $$
+BEGIN
+    RAISE EXCEPTION 'compliance_routing_audit is append-only';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS compliance_routing_audit_no_update
+    ON compliance_routing_audit;
+CREATE TRIGGER compliance_routing_audit_no_update
+    BEFORE UPDATE OR DELETE ON compliance_routing_audit
+    FOR EACH ROW EXECUTE FUNCTION compliance_routing_audit_append_only();
+
+REVOKE UPDATE, DELETE ON compliance_routing_audit FROM PUBLIC;

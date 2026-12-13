@@ -819,10 +819,29 @@ class AuditStore:
         return records[-limit:]
 
 
-_default_store = AuditStore()
+_default_store = None
 
 
-def get_default_store() -> AuditStore:
+def get_default_store():
+    """Production persists the legal spine to Supabase (TW-1861);
+    everywhere else stays in-memory so tests and demos never touch
+    a real database."""
+    global _default_store
+    if _default_store is None:
+        import os
+
+        if os.environ.get("APP_ENV", "").strip().lower() == "production":
+            from .audit_store import SupabaseAuditStore
+
+            _default_store = SupabaseAuditStore()
+        else:
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "compliance audit store is in-memory (APP_ENV not production); "
+                "records will not survive restart"
+            )
+            _default_store = AuditStore()
     return _default_store
 
 
@@ -858,7 +877,7 @@ def route(
         rule_table_id=table.table_id,
         rule_table_version=table.version,
     )
-    (store or _default_store).append(record)
+    (store or get_default_store()).append(record)
     return RoutingResult(
         audit_id=record.audit_id,
         classification=classification,
