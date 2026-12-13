@@ -35,6 +35,7 @@ from .identity import saml as identity_saml
 from .limiter import limiter
 from .logging_config import configure_logging, request_id_var
 from .notify import router as notify_router
+from .readiness import DEFAULT_CHECKS, run_checks
 from .routers import (
     admin,
     audit,
@@ -192,3 +193,11 @@ def health():
         "env": settings.app_env,
         "version": "1.0.0",
     }
+
+
+@app.get("/health/ready", include_in_schema=False)
+def health_ready(response: Response):
+    ok, checks = run_checks(DEFAULT_CHECKS)
+    if not ok:
+        response.status_code = 503
+    return {"status": "ready" if ok else "not_ready", "checks": checks}

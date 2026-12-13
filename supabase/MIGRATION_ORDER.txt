@@ -1,0 +1,86 @@
+# Supabase apply order for a fresh Twistor Trades project.
+# Prepared by Twistor Holdings LLC
+#
+# One file per line, top to bottom, each run once in the Supabase SQL
+# editor. Applying is a founder step; nothing here runs automatically.
+# Order rule: every table or function a file uses is created by schema.sql
+# or a file above it. migration_rls_deny_all_tw710.sql runs last.
+# backend/tests/test_migration_order.py checks this file on every PR:
+# a new migration fails CI until it is listed here.
+
+schema.sql
+migration_add_clerk_user_id.sql
+migration_add_integrations.sql
+migration_agent_identity_v1.sql
+migration_agent_identity_tw787.sql
+migration_agent_permissions_tw768.sql
+migration_agent_permissions_tw768_fk.sql
+migration_agent_permissions_tw787.sql
+migration_agent_tool_gateway_tw800.sql
+migration_agentperms_policy_tw954.sql
+migration_audit_report_fields.sql
+migration_compliance_router_audit.sql
+migration_data_portability.sql
+migration_flags_v1.sql
+migration_flows_v1.sql
+migration_identity_v1.sql
+migration_identity_v2_sso_domain_ownership.sql
+migration_lead_address.sql
+migration_message_storage_bucket.sql
+migration_notify_v1.sql
+migration_org_clerk_user_unique_tw1323.sql
+migration_persistence_tw949.sql
+migration_agent_jobs_tw952.sql
+migration_agent_jobs_tw953.sql
+migration_agent_memory_tw951.sql
+migration_revenue_intelligence.sql
+migration_sci_core_v1.sql
+migration_sci_carbon_v1.sql
+migration_sci_crop_climate_v1.sql
+migration_sci_crop_climate_v2.sql
+migration_sci_electrocatalysis_v1.sql
+migration_sci_high_tc_v1.sql
+migration_sci_ingest_v1.sql
+migration_sci_paywall_tw606.sql
+migration_sci_pfas_v1.sql
+migration_sci_quantum_custody_v1.sql
+migration_sci_quantum_v1.sql
+migration_sci_subseasonal_v1.sql
+migration_sci_subseasonal_v2.sql
+migration_sci_turbulence_v1.sql
+migration_service_datamodel.sql
+migration_stripe_events.sql
+migration_stripe_events_status.sql
+migration_telemetry_v1.sql
+migration_telemetry_tw1468_tlm_bump_budget_revoke.sql
+migration_verify_v1.sql
+migration_social_v1.sql
+migration_events_v1.sql
+migration_events_v2.sql
+migration_social_v2.sql
+migration_social_v3.sql
+migration_social_v4.sql
+migration_social_v5.sql
+migration_social_v6.sql
+migration_social_v7.sql
+migration_social_v8.sql
+migration_verify_v2.sql
+migration_verify_v3.sql
+migration_verify_v4.sql
+migration_visitor_events.sql
+rls_policies.sql
+migration_analytics_events.sql
+migration_benchmark_pipeline.sql
+migration_bi_whitelabel.sql
+migration_csv_import_logs.sql
+migration_csv_import_logs_self_healing.sql
+migration_messages.sql
+migration_missed_call.sql
+migration_phone_automation.sql
+migration_outbound_calls.sql
+migration_signal_desk_analytics.sql
+migration_signal_desk_notifications.sql
+migration_toll_ledger.sql
+migration_video_consult.sql
+migration_rls_deny_all_tw710.sql
+
