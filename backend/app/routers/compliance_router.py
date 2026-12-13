@@ -12,12 +12,13 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ..auth import AuthContext, get_auth
 from ..compliance_router import service
 from ..compliance_router.models import JobIntake, Provider
+from ..compliance_router.persistence import AuditWriteError
 from ..compliance_router.rules import load_table
 
 router = APIRouter(prefix="/compliance-router", tags=["compliance-router"])
@@ -41,7 +42,13 @@ def classify_job(job: JobIntake, auth: Annotated[AuthContext, Depends(get_auth)]
 
 @router.post("/route")
 def route_job(body: RouteRequest, auth: Annotated[AuthContext, Depends(get_auth)]):
-    result = service.route(body.job, body.providers, org_id=auth.org_id)
+    try:
+        result = service.route(body.job, body.providers, org_id=auth.org_id)
+    except AuditWriteError:
+        # Fail closed: no routing decision without its audit record.
+        raise HTTPException(
+            status_code=503, detail="compliance audit unavailable; no decision made"
+        ) from None
     return result.model_dump(mode="json")
 
 
