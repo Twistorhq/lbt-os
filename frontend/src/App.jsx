@@ -28,8 +28,8 @@ import ClientTradeView from './pages/tradeview/ClientTradeView'
 import TradeViewEditions from './pages/tradeview/TradeViewEditions'
 import MorningBrief from './components/brief/MorningBrief'
 import AgentUIDemo from './pages/AgentUIDemo'
-import SocFeedScreen from './components/social/SocFeedScreen'
 import SocVideoScreen from './components/social/SocVideoScreen'
+import SocHome from './components/social/SocHome'
 import NotFound from './pages/NotFound'
 
 function AuthSync() {
@@ -244,12 +244,15 @@ export default function App() {
         {/* Admin panel */}
         <Route path="/admin" element={<RequireAuth><Admin /></RequireAuth>} />
 
-        {/* TW-1823: Twistor Social member home — the card feed.
+        {/* TW-1823: Twistor Social member home. Founder redesign
+            (Dec 13 2026): SocHome serves reels-first swipe surfaces on
+            phones and the three-column feed on desktop, both over the
+            same SocFeedScreen / SocVideoScreen and client contract.
             Auth-gated like the rest of the member surface; the feed
             itself is a verified-member surface on the backend. */}
         <Route
           path="/social"
-          element={<RequireAuth><SocFeedScreen /></RequireAuth>}
+          element={<RequireAuth><SocHome /></RequireAuth>}
         />
 
         {/* TW-1824: the local video surface — the same app and the

@@ -1,0 +1,215 @@
+/*
+ * Surface pager and mobile home (founder redesign, Dec 13 2026).
+ * Kept in its own file so open PRs editing social.css (#16) and this
+ * one never touch the same lines. Reads only --soc-* tokens, so both
+ * member themes and the signed-off palette (#8fd0ff on #06213a, dark
+ * ink #f5f2ea / #a8a29a) carry through unchanged.
+ *
+ * Prepared by Twistor Holdings LLC
+ */
+
+.soc-pager {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--soc-canvas);
+  color: var(--soc-ink);
+  font-family: var(--soc-font-body);
+  overscroll-behavior: none;
+}
+
+.soc-pager__bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: calc(env(safe-area-inset-top, 0px) + 6px) 8px 6px;
+  background: var(--soc-canvas);
+  border-bottom: 1px solid var(--soc-line);
+}
+
+/* Reels is full-bleed: the bar floats over the video on a scrim. */
+.soc-pager[data-active-surface='reels'] .soc-pager__bar {
+  background: linear-gradient(rgba(6, 8, 12, 0.72), rgba(6, 8, 12, 0));
+  border-bottom-color: transparent;
+  color: var(--soc-warm-white);
+}
+
+.soc-pager__tabs {
+  display: flex;
+  gap: 4px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.soc-pager__tab {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-radius: var(--soc-radius-pill);
+  color: inherit;
+  cursor: pointer;
+  font-family: var(--soc-font-body);
+  font-size: 15px;
+  font-weight: 600;
+  min-height: var(--soc-touch-min);
+  opacity: 0.72;
+  padding: 0 14px;
+  white-space: nowrap;
+}
+
+.soc-pager__tab[aria-selected='true'] {
+  opacity: 1;
+  background: var(--soc-btn-primary-bg);
+  color: var(--soc-btn-primary-text);
+}
+
+.soc-pager__tab:focus-visible {
+  outline: none;
+  box-shadow: var(--soc-focus-ring);
+}
+
+.soc-pager__local {
+  margin: 0;
+  font-size: var(--soc-text-caption);
+  font-weight: 600;
+  opacity: 0.9;
+}
+
+.soc-pager__track {
+  flex: 1;
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+
+.soc-pager__track::-webkit-scrollbar,
+.soc-pager__tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.soc-pager__panel {
+  flex: 0 0 100%;
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Text surfaces start below the bar. */
+.soc-pager__panel:not(.soc-pager__panel--reels) {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 84px);
+  box-sizing: border-box;
+}
+
+/* The pager replaces the shell's nav row and the old Feed / Video
+   chip row on mobile; search, theme, bell and account stay. */
+.soc-pager .soc-topbar__nav,
+.soc-pager .soc-feed__tabs {
+  display: none;
+}
+
+.soc-pager .soc-topbar {
+  position: static;
+}
+
+/* Reels panel: the video surface, full-bleed. */
+.soc-pager__panel--reels .soc-screen {
+  padding: 0;
+  min-height: 100%;
+}
+
+.soc-pager__panel--reels .soc-screen__inner {
+  max-width: none;
+}
+
+.soc-pager__panel--reels .soc-title,
+.soc-pager__panel--reels .soc-video__scope,
+.soc-pager__panel--reels .soc-video__scope ~ a.soc-btn--text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.soc-pager__panel--reels .soc-video__scroller {
+  height: 100dvh;
+  margin-top: 0;
+  border-radius: 0;
+}
+
+.soc-pager__panel--reels .soc-video__slide {
+  height: 100dvh;
+}
+
+.soc-pager__panel--reels .soc-video__rail {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 120px);
+}
+
+.soc-pager__panel--reels .soc-video__caption {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 20px);
+}
+
+.soc-pager__panel--reels .soc-video__note {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 96px;
+  z-index: 5;
+}
+
+.soc-pager__panel--reels .soc-video__comments {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 60dvh;
+  overflow-y: auto;
+  z-index: 6;
+  background: var(--soc-surface);
+  border-radius: var(--soc-radius-card) var(--soc-radius-card) 0 0;
+  padding: 16px var(--soc-thumb-pad);
+}
+
+/* Reels with nothing to play: a real empty or error state, under the bar. */
+.soc-pager__panel--reels .soc-screen > .soc-screen__inner > .soc-body,
+.soc-pager__panel--reels .soc-screen section[aria-labelledby='soc-video-error-title'] {
+  padding: 112px var(--soc-thumb-pad) 0;
+}
+
+/* Inside the pager the tab row names the surface; the page heading
+   stays for screen readers only. */
+.soc-pager .soc-screen--wide .soc-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.soc-pager .soc-screen--wide {
+  padding-top: 0;
+}
+
+/* Contained: in page flow, one screen tall (demo host). */
+.soc-pager--contained {
+  position: relative;
+  inset: auto;
+  height: 100dvh;
+}

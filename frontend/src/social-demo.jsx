@@ -17,6 +17,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import ReactDOM from 'react-dom/client'
 import SocFeedScreen from './components/social/SocFeedScreen'
 import SocVideoScreen from './components/social/SocVideoScreen'
+import SocHome from './components/social/SocHome'
 import { createDemoFeedClient, fetchDemoMembers } from './lib/socialFeedClient'
 
 function Demo() {
@@ -138,12 +139,23 @@ function Demo() {
             >
               Local video
             </button>
+            <button
+              type="button"
+              data-view="home"
+              aria-pressed={view === 'home'}
+              onClick={() => setView('home')}
+            >
+              Home (redesign: reels, swipe, desktop tabs)
+            </button>
           </div>
           {view === 'feed' ? (
             <SocFeedScreen key={selected.userId} client={client} />
           ) : null}
           {view === 'video' ? (
             <SocVideoScreen key={`video-${selected.userId}`} client={client} />
+          ) : null}
+          {view === 'home' ? (
+            <SocHome key={`home-${selected.userId}`} client={client} contained />
           ) : null}
         </>
       ) : null}
