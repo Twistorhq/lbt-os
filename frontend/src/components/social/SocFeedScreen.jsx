@@ -14,6 +14,13 @@ import SocListingPage from './SocListingPage'
 import SocAppealsPanel from './SocAppealsPanel'
 import SocProfileEditPanel from './SocProfileEditPanel'
 import { fill, getStrings } from './strings'
+import SocFeedSkeleton, { SocPendingPost } from './SocFeedSkeleton'
+import { getSurfaceStrings } from './surfaceStrings'
+import {
+  composerFormatFor,
+  postsForSurface,
+  surfaceSections,
+} from '../../lib/socialSurfaces'
 import { feedEntryKey } from '../../lib/socialFeed'
 import { liveFeedClient } from '../../lib/socialFeedClient'
 import { bindThemeMember } from '../../lib/socialTheme'
@@ -78,8 +85,21 @@ function pushUrl(param, value) {
   }
 }
 
-export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }) {
+export default function SocFeedScreen({
+  locale = 'en',
+  client = liveFeedClient,
+  // Founder redesign (Dec 13 2026): which surface lens this screen
+  // shows ('quick' | 'posts' | 'nights'; null or 'all' is the full
+  // feed exactly as before), and the surface tab row SocHome hands
+  // in for the desktop center column.
+  surface = null,
+  surfaceTabs = null,
+}) {
   const s = getStrings(locale).feed
+  const ss = getSurfaceStrings(locale)
+  const sections = surfaceSections(surface)
+  // Posts sent but not yet answered (optimistic posting).
+  const [pending, setPending] = useState([])
   const [state, setState] = useState({ status: 'loading' })
   const [me, setMe] = useState(null)
   const [groups, setGroups] = useState([])
@@ -349,8 +369,22 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
       : 0
 
   async function handlePost({ body, groupId, mediaRefs = [] }) {
-    const post = await client.createPost({ body, groupId, mediaRefs })
-    if (!groupId || groupFilter === groupId) {
+    // Optimistic: the member sees their post at once as a pending
+    // card (no actions, no fake id). The server's post replaces it
+    // when createPost resolves; a failure removes it and the error
+    // still reaches the composer, which shows its own message.
+    const showsHere = !groupId || groupFilter === groupId
+    const pendingId = `pending:${Date.now()}:${Math.random().toString(36).slice(2)}`
+    if (showsHere) {
+      setPending((prev) => [{ pendingId, body, groupId, mediaRefs }, ...prev])
+    }
+    let post
+    try {
+      post = await client.createPost({ body, groupId, mediaRefs })
+    } finally {
+      setPending((prev) => prev.filter((p) => p.pendingId !== pendingId))
+    }
+    if (showsHere) {
       setPosts((prev) => [post, ...prev])
     }
     if (groupFilter && groupId !== groupFilter) {
@@ -581,6 +615,9 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
     // screen matches without a refresh.
     loadNights()
   }
+
+  // The surface lens: same feed, same order, filtered by format.
+  const visiblePosts = postsForSurface(posts, surface || 'all')
 
   const myGroups = groups.filter((g) => g.viewerMembershipStatus === 'active')
   const discoverGroups = groups.filter((g) => g.viewerMembershipStatus !== 'active')
@@ -919,11 +956,9 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
           </a>
         </nav>
 
-        {state.status === 'loading' ? (
-          <p className="soc-body" role="status">
-            {s.loading}
-          </p>
-        ) : null}
+        {surfaceTabs}
+
+        {state.status === 'loading' ? <SocFeedSkeleton label={s.loading} /> : null}
 
         {state.status === 'error' ? (
           <section aria-labelledby="soc-feed-error-title">
@@ -958,20 +993,25 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
 
         {state.status === 'ready' && view.kind === 'feed' ? (
           <div>
-            <SocComposer
-              locale={locale}
-              groups={groups}
-              client={client}
-              onPost={handlePost}
-            />
+            {sections.composer ? (
+              <SocComposer
+                locale={locale}
+                groups={groups}
+                client={client}
+                onPost={handlePost}
+                defaultFormat={composerFormatFor(surface)}
+              />
+            ) : null}
 
-            <SocTonightRow
-              locale={locale}
-              listings={tonightListings}
-              onOpen={client.fetchListing ? openListing : null}
-            />
+            {sections.tonight ? (
+              <SocTonightRow
+                locale={locale}
+                listings={tonightListings}
+                onOpen={client.fetchListing ? openListing : null}
+              />
+            ) : null}
 
-            {nightsState.status !== 'unsupported' ? (
+            {sections.memberNights && nightsState.status !== 'unsupported' ? (
               <section className="soc-nights" id="soc-nights" aria-label={s.nightsTitle}>
                 <h2 className="soc-section-title">{s.nightsTitle}</h2>
                 {nightsState.status === 'loading' ? (
@@ -1000,7 +1040,7 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
               </section>
             ) : null}
 
-            {myGroups.length > 0 ? (
+            {sections.groupChips && myGroups.length > 0 ? (
               <div className="soc-feed__chips" role="group" aria-label={s.groupsTitle}>
                 <button
                   type="button"
@@ -1055,14 +1095,20 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
               </p>
             ) : null}
 
-            {posts.length === 0 ? (
+            {sections.posts
+              ? pending.map((p) => (
+                  <SocPendingPost key={p.pendingId} post={p} me={me} label={ss.postPending} />
+                ))
+              : null}
+
+            {!sections.posts ? null : visiblePosts.length === 0 ? (
               <section className="soc-feed__empty">
                 <h2 className="soc-section-title">{s.emptyTitle}</h2>
                 <p className="soc-body">{s.emptyBody}</p>
               </section>
             ) : (
               <div className="soc-feed__list">
-                {posts.map((post) => (
+                {visiblePosts.map((post) => (
                   <SocPostCard
                     key={feedEntryKey(post)}
                     locale={locale}

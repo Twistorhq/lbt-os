@@ -3,6 +3,7 @@ import SocScreen from './SocScreen'
 import { formatRelativeTime } from './SocPostCard'
 import { fill, getStrings } from './strings'
 import { feedEntryKey, isVideoRef } from '../../lib/socialFeed'
+import { postShareUrl } from '../../lib/socialSurfaces'
 import { liveFeedClient } from '../../lib/socialFeedClient'
 import './social.css'
 
@@ -202,6 +203,27 @@ export default function SocVideoScreen({
     }
   }
 
+  // Founder redesign (Dec 13 2026): share sits on the reels rail
+  // beside like, comment and repost, same behavior as the card's
+  // share (Web Share sheet, clipboard fallback), link keeps the base.
+  async function share(post) {
+    const carried = post.repostOf || post
+    const url = postShareUrl(window.location.origin, post.id)
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: authorLabel(post), text: carried.body, url })
+        setNote(null)
+      } else if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(url)
+        setNote(s.shared)
+      } else {
+        setNote(s.shareFailed)
+      }
+    } catch {
+      // A dismissed share sheet is not an error worth surfacing.
+    }
+  }
+
   async function openComments(post) {
     if (commentPostId === post.id) {
       setCommentPostId(null)
@@ -330,6 +352,14 @@ export default function SocVideoScreen({
                   >
                     {s.repost}
                     {carried.repostCount > 0 ? ` (${carried.repostCount})` : ''}
+                  </button>
+                  <button
+                    type="button"
+                    className="soc-video__rail-btn"
+                    data-action="share"
+                    onClick={() => share(post)}
+                  >
+                    {s.share}
                   </button>
                 </div>
                 <div className="soc-video__caption">

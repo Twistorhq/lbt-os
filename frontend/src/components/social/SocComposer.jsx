@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { fill, getStrings } from './strings'
 import { POST_FORMATS, QUICK_MAX_CHARS } from '../../lib/socialFeed'
 import './social.css'
@@ -38,9 +38,19 @@ export default function SocComposer({
   groups = [],
   client = null,
   onPost,
+  // Founder redesign (Dec 13 2026): the surface the composer sits on
+  // picks its starting format (Quick on the quick-text surface). The
+  // member can still switch; 'update' stays the default everywhere else.
+  defaultFormat = 'update',
 }) {
   const s = getStrings(locale).feed
-  const [format, setFormat] = useState('update')
+  // Unique per composer: the mobile home mounts more than one.
+  const uid = useId()
+  const bodyId = `soc-composer-body-${uid}`
+  const targetId = `soc-composer-target-${uid}`
+  const [format, setFormat] = useState(
+    ['quick', 'update', 'video'].includes(defaultFormat) ? defaultFormat : 'update',
+  )
   const [body, setBody] = useState('')
   const [target, setTarget] = useState('metro')
   const [posting, setPosting] = useState(false)
@@ -206,11 +216,11 @@ export default function SocComposer({
         </p>
       ) : null}
 
-      <label className="soc-sr-only" htmlFor="soc-composer-body">
+      <label className="soc-sr-only" htmlFor={bodyId}>
         {placeholder}
       </label>
       <textarea
-        id="soc-composer-body"
+        id={bodyId}
         className="soc-composer__input"
         placeholder={placeholder}
         value={body}
@@ -226,11 +236,11 @@ export default function SocComposer({
         </p>
       ) : null}
       <div className="soc-composer__row">
-        <label className="soc-sr-only" htmlFor="soc-composer-target">
+        <label className="soc-sr-only" htmlFor={targetId}>
           {s.composerMetro}
         </label>
         <select
-          id="soc-composer-target"
+          id={targetId}
           className="soc-composer__select"
           value={target}
           onChange={(e) => setTarget(e.target.value)}

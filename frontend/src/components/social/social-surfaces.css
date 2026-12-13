@@ -1,0 +1,90 @@
+/*
+ * Surface lens styles (founder redesign, Dec 13 2026): the desktop
+ * surface tab row, skeleton cards while the feed loads, and the
+ * pending card for a post on its way. Own file so open PRs editing
+ * social.css (#16) never touch the same lines. Reads only --soc-*
+ * tokens, so both member themes and the signed-off palette carry
+ * through unchanged.
+ *
+ * Prepared by Twistor Holdings LLC
+ */
+
+/* Desktop surface tabs: the same four lenses as a row in the center
+   column of the three-column shell. */
+.soc-home-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0 12px;
+  flex-wrap: wrap;
+}
+
+.soc-home-tabs .soc-chip[aria-pressed='true'],
+.soc-home-tabs .soc-chip[aria-current='page'] {
+  background: var(--soc-btn-primary-bg);
+  color: var(--soc-btn-primary-text);
+}
+
+.soc-home .soc-feed__tabs {
+  display: none;
+}
+
+/* Skeleton cards: the shape of the feed while it loads. */
+.soc-skel {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.soc-skel__card {
+  background: var(--soc-surface);
+  border: 1px solid var(--soc-line);
+  border-radius: var(--soc-radius-card);
+  padding: 16px;
+}
+
+.soc-skel__line {
+  height: 12px;
+  border-radius: 6px;
+  background: var(--soc-line);
+  margin: 0 0 10px;
+  animation: soc-skel-pulse 1.2s ease-in-out infinite;
+}
+
+.soc-skel__line--head {
+  width: 40%;
+  height: 14px;
+}
+
+.soc-skel__line--short {
+  width: 62%;
+}
+
+@keyframes soc-skel-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .soc-skel__line {
+    animation: none;
+  }
+}
+
+/* A post that is on its way: visible at once, actions withheld until
+   the server answers with the real post. */
+.soc-pending {
+  opacity: 0.72;
+  border-style: dashed;
+}
+
+.soc-pending__state {
+  color: var(--soc-ink-dim);
+  font-size: var(--soc-text-caption);
+  font-weight: 600;
+  margin: 8px 0 0;
+}
