@@ -1,0 +1,20 @@
+from playwright.sync_api import sync_playwright
+with sync_playwright() as p:
+    b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+    pg = b.new_page(viewport={'width': 1440, 'height': 900}); pg.goto('file:///home/claude/harness/out-home/index.html'); pg.wait_for_timeout(1200)
+    pg.click('[data-testid=surface-tabs] [data-surface=posts]'); pg.wait_for_timeout(300)
+    pg.click('.soc-topbar__nav a[href="#soc-tonight"]'); pg.wait_for_timeout(500)
+    print('desktop: Nights nav from Posts ->', pg.evaluate('location.search') or '(all)', 'tonight visible:', pg.evaluate("(()=>{const r=document.getElementById('soc-tonight').getBoundingClientRect();return r.top>=0&&r.top<900})()"))
+    pg.close()
+    pg = b.new_page(viewport={'width': 390, 'height': 844}); pg.goto('file:///home/claude/harness/out-home/index.html'); pg.wait_for_timeout(1200)
+    pg.click('[role=tab][data-surface=posts]'); pg.wait_for_timeout(400)
+    hrefs = pg.evaluate("[...document.querySelectorAll('#soc-pager-panel-posts a[href^=\"#\"]')].map(a=>a.getAttribute('href'))")
+    print('mobile posts panel anchors:', hrefs)
+    for h in sorted(set(hrefs)):
+        pg.click('[role=tab][data-surface=posts]'); pg.wait_for_timeout(300)
+        pg.evaluate(f"document.querySelector('#soc-pager-panel-posts a[href=\"{h}\"]').click()"); pg.wait_for_timeout(400)
+        act = pg.get_attribute('.soc-pager', 'data-active-surface')
+        vis = pg.evaluate(f"(()=>{{const p=document.querySelector('.soc-pager__panel[data-surface=\"{act}\"]');const t=[...p.querySelectorAll('[id]')].find(e=>e.id==='{h[1:]}');if(!t)return 'missing';const r=t.getBoundingClientRect();return r.top<844&&r.bottom>0}})()")
+        print(f'  {h}: lands on surface={act}, target in view={vis}')
+    print('ids: duplicate composer label ids =', pg.evaluate("[...document.querySelectorAll('label[for^=soc-composer-body]')].map(l=>document.querySelectorAll('[id=\"'+l.htmlFor+'\"]').length)"))
+    b.close()
