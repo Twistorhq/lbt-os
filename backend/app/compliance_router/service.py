@@ -830,11 +830,17 @@ def get_default_store():
     if _default_store is None:
         import os
 
-        if os.environ.get("APP_ENV", "").lower() == "production":
+        if os.environ.get("APP_ENV", "").strip().lower() == "production":
             from .audit_store import SupabaseAuditStore
 
             _default_store = SupabaseAuditStore()
         else:
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "compliance audit store is in-memory (APP_ENV not production); "
+                "records will not survive restart"
+            )
             _default_store = AuditStore()
     return _default_store
 

@@ -40,9 +40,9 @@ class SupabaseAuditStore:
     def list(self, *, org_id: str | None = None, limit: int = 100) -> list[AuditRecord]:
         if limit <= 0:
             return []
-        query = self._client.table(TABLE).select("*")
-        if org_id is not None:
-            query = query.eq("org_id", org_id)
+        if org_id is None:
+            raise ValueError("org_id is required: audit list is tenant-scoped")
+        query = self._client.table(TABLE).select("*").eq("org_id", org_id)
         result = query.order("recorded_at", desc=True).limit(limit).execute()
         rows = list(reversed(result.data or []))
         return [
