@@ -54,6 +54,7 @@ from .routers import (
     outbound,
     revenue_intelligence,
     sales,
+    shop_map,
     strategy,
     stripe_webhooks,
     tradeview,
@@ -173,6 +174,7 @@ app.include_router(map_overlay.router, prefix="/api/v1")
 app.include_router(map_overlay.tradeview_router, prefix="/api/v1")
 app.include_router(visitor_events.router, prefix="/api/v1")
 app.include_router(compliance_router.router, prefix="/api/v1")
+app.include_router(shop_map.router, prefix="/api/v1")
 
 # TW-593 science data layer V1 — six lanes, each router carries its own
 # /data/v1/science/{lane} prefix except turbulence (mounted with prefix here).
