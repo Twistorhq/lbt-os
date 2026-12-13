@@ -44,6 +44,17 @@ jobs:
             exit 1
           fi
 
+      - name: Check API URL is set
+        # Without VITE_API_URL the app calls /api/v1 on GitHub Pages itself,
+        # which answers 404, so every signed-in screen fails. The value is the
+        # public address of the Trades API on Fly; it is not a secret, so it
+        # lives in a repo variable, set by the founder.
+        run: |
+          if [ -z "${{ vars.VITE_API_URL }}" ]; then
+            echo "::error::VITE_API_URL repo variable is missing or empty. Add it under Settings > Secrets and variables > Actions > Variables (the Trades API address on Fly, no trailing slash), then re-run this workflow."
+            exit 1
+          fi
+
       - uses: actions/setup-node@v4
         with:
           # Matches the repo's CI frontend job.
@@ -58,6 +69,7 @@ jobs:
         run: npm run build -- --base=/lbt-os/
         env:
           VITE_CLERK_PUBLISHABLE_KEY: ${{ secrets.VITE_CLERK_PUBLISHABLE_KEY }}
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
 
       - name: Verify bundle is not degenerate
         # Belt and suspenders behind the key guard above: a healthy production
