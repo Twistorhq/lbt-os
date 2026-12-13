@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { getStrings } from './strings'
 import './social.css'
 
@@ -18,6 +18,8 @@ import './social.css'
  */
 export default function SocSafetyCard({ locale = 'en', client = null }) {
   const s = getStrings(locale).feed
+  // Unique per card: the mobile home mounts more than one feed screen.
+  const uid = useId()
   const [open, setOpen] = useState(false)
   const [contacts, setContacts] = useState({ status: 'loading', rows: [] })
   const [adding, setAdding] = useState(false)
@@ -120,31 +122,31 @@ export default function SocSafetyCard({ locale = 'en', client = null }) {
           ) : null}
           {adding ? (
             <div className="soc-safety__form">
-              <label className="soc-card__field" htmlFor="soc-trusted-name">
+              <label className="soc-card__field" htmlFor={`soc-trusted-name-${uid}`}>
                 {s.trustedName}
               </label>
               <input
-                id="soc-trusted-name"
+                id={`soc-trusted-name-${uid}`}
                 className="soc-card__comment-input"
                 value={name}
                 maxLength={120}
                 onChange={(e) => setName(e.target.value)}
               />
-              <label className="soc-card__field" htmlFor="soc-trusted-channel">
+              <label className="soc-card__field" htmlFor={`soc-trusted-channel-${uid}`}>
                 {s.trustedChannel}
               </label>
               <input
-                id="soc-trusted-channel"
+                id={`soc-trusted-channel-${uid}`}
                 className="soc-card__comment-input"
                 value={channel}
                 maxLength={320}
                 onChange={(e) => setChannel(e.target.value)}
               />
-              <label className="soc-card__field" htmlFor="soc-trusted-rel">
+              <label className="soc-card__field" htmlFor={`soc-trusted-rel-${uid}`}>
                 {s.trustedRelationship}
               </label>
               <input
-                id="soc-trusted-rel"
+                id={`soc-trusted-rel-${uid}`}
                 className="soc-card__comment-input"
                 value={relationship}
                 maxLength={80}
