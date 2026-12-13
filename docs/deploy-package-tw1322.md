@@ -2,10 +2,16 @@
 
 Prepared by Twistor Holdings LLC
 
-Status: **NOT YET PROD-READY — staged, fixes on branch awaiting
-gates.** Everything in this package is staged and verified locally.
-Nothing has been deployed, no Fly app has been created, and no secret
-value appears in this document or in the repo.
+Status (updated TW-1861, Dec 13, 2026): **PROD-READY, NOT LIVE.**
+The TW-1322 backend and frontend merges landed Nov 24, 2026 (Rosa
+PASS, Rex re-probe clean), and the Denver compliance router merged
+Dec 11, 2026 (TW-1851). Verified Dec 13, 2026: origin/main at
+b9b4f60, `https://twistor-trades-backend.fly.dev/health` does not
+resolve, so no Fly app exists yet and nothing is deployed. The
+remaining path to a paying shop is the founder steps in section 3
+plus the compliance-router pre-launch gates in
+`docs/evidence/TW-1861-trades-readiness.md`. No secret value appears
+in this document or in the repo.
 
 Rex's adversarial audit (TW-1322) found three launch-blocking
 identity wedges (TW-1323 F1 critical, TW-1324 F2, TW-1325 F3) plus
