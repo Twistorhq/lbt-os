@@ -19,6 +19,7 @@ Prepared by Twistor Holdings LLC
 
 from __future__ import annotations
 
+import os
 import re
 import threading
 import uuid
@@ -820,10 +821,31 @@ class AuditStore:
 
 
 _default_store = AuditStore()
+_persisted_store = None
 
 
-def get_default_store() -> AuditStore:
-    return _default_store
+def get_default_store():
+    """Persisted store in production, in-memory elsewhere.
+
+    COMPLIANCE_AUDIT_BACKEND=memory|persisted overrides the default.
+    Production with no override always persists: the audit log is the
+    product's legal spine and must survive a restart.
+    """
+    global _persisted_store
+    backend = (os.environ.get("COMPLIANCE_AUDIT_BACKEND") or "").strip().lower()
+    if backend == "memory":
+        return _default_store
+    if not backend:
+        from ..config import settings
+
+        if not settings.is_production:
+            return _default_store
+    if _persisted_store is None:
+        from ..database import get_db
+        from .persistence import PersistedAuditStore
+
+        _persisted_store = PersistedAuditStore(get_db)
+    return _persisted_store
 
 
 def route(
@@ -858,7 +880,7 @@ def route(
         rule_table_id=table.table_id,
         rule_table_version=table.version,
     )
-    (store or _default_store).append(record)
+    (store or get_default_store()).append(record)
     return RoutingResult(
         audit_id=record.audit_id,
         classification=classification,

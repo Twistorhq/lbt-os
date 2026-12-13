@@ -197,6 +197,13 @@ export const tradeviewApi = {
   route:             (leak_ids, start)   => api.post('/tradeview/route', { leak_ids, start }),
 }
 
+// ---- Compliance router (Denver only): classify, route, audit trail ----
+export const complianceApi = {
+  rules:    ()     => api.get('/compliance-router/rules'),
+  classify: (job)  => api.post('/compliance-router/classify', job),
+  audit:    (limit = 50) => api.get('/compliance-router/audit', { params: { limit } }),
+}
+
 // ---- Strategy ----
 export const strategyApi = {
   briefing:           ()                                    => api.get('/strategy/briefing'),
