@@ -114,3 +114,32 @@ def test_due_queue_is_oldest_first_and_skips_contacted_closed_future():
     assert "ac install" in due[0]["draft"]
     assert all(d["sent"] is False for d in due)
     assert all("—" not in d["draft"] for d in due)
+
+
+def test_intake_cors_answers_preflight_only_for_intake_path():
+    import asyncio
+
+    from app.lead_intake.cors import INTAKE_PATH, IntakeCORSMiddleware
+
+    calls, sent = [], []
+
+    async def inner(scope, receive, send):
+        calls.append(scope["path"])
+        await send({"type": "http.response.start", "status": 202, "headers": []})
+
+    async def send(msg):
+        sent.append(msg)
+
+    mw = IntakeCORSMiddleware(inner)
+    run = asyncio.run
+    run(mw({"type": "http", "path": INTAKE_PATH, "method": "OPTIONS"}, None, send))
+    assert calls == [] and sent[0]["status"] == 204
+    sent.clear()
+    run(mw({"type": "http", "path": INTAKE_PATH, "method": "POST"}, None, send))
+    assert (b"access-control-allow-origin", b"*") in sent[0]["headers"]
+    assert not any(
+        k == b"access-control-allow-credentials" for k, _ in sent[0]["headers"]
+    )
+    sent.clear()
+    run(mw({"type": "http", "path": "/api/v1/leads", "method": "POST"}, None, send))
+    assert sent[0]["headers"] == []

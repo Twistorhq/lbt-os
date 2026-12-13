@@ -49,6 +49,14 @@ export const leadsApi = {
   convert: (id)     => api.post(`/leads/${id}/convert`),
 }
 
+// ---- Lead intake + follow-up queue (Trades) ----
+export const intakeApi = {
+  listKeys:   ()      => api.get('/intake/keys'),
+  createKey:  (label) => api.post('/intake/keys', { label }),
+  revokeKey:  (id)    => api.post(`/intake/keys/${id}/revoke`),
+  dueFollowUps: ()    => api.get('/follow-ups/due'),
+}
+
 // ---- Customers ----
 export const customersApi = {
   list:   (params) => api.get('/customers', { params }),
