@@ -24,6 +24,7 @@ import Strategy from './pages/Strategy'
 import Messages from './pages/Messages'
 import RevenueIntelligence from './pages/RevenueIntelligence'
 import TradeView from './pages/TradeView'
+import ShopMap from './pages/ShopMap'
 import ClientTradeView from './pages/tradeview/ClientTradeView'
 import TradeViewEditions from './pages/tradeview/TradeViewEditions'
 import MorningBrief from './components/brief/MorningBrief'
@@ -274,6 +275,7 @@ export default function App() {
           <Route path="billing" element={<Billing />} />
           <Route path="strategy" element={<Strategy />} />
           <Route path="revenue-intelligence" element={<RevenueIntelligence />} />
+          <Route path="map" element={<ShopMap />} />
           <Route path="tradeview" element={<TradeView />} />
           <Route path="tradeview/client" element={<ClientTradeView />} />
           <Route path="messages" element={<Messages />} />
