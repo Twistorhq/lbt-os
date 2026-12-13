@@ -197,6 +197,11 @@ export const tradeviewApi = {
   route:             (leak_ids, start)   => api.post('/tradeview/route', { leak_ids, start }),
 }
 
+// ---- Shop God's-eye map (Trades): the shop's own records, org-scoped.
+export const shopMapApi = {
+  get:               ()                  => api.get('/shop-map'),
+}
+
 // ---- Strategy ----
 export const strategyApi = {
   briefing:           ()                                    => api.get('/strategy/briefing'),

@@ -418,6 +418,54 @@ export const SAMPLE_INTEGRATIONS_OVERVIEW = {
   is_demo: true,
 }
 
+// Shop God's-eye map sample (signed-out demo only, behind SampleBanner).
+// Fictional shop and people; shape matches GET /api/v1/shop-map.
+const _iso = (h) => new Date(Date.now() + h * 3600 * 1000).toISOString()
+export const SAMPLE_SHOP_MAP = {
+  generated_at: _iso(0),
+  is_sample: true,
+  kpis: {
+    open_pipeline_value: 46200, money_at_risk: 18400, at_risk_leads: 5,
+    at_risk_leads_unvalued: 1, overdue_follow_ups: 4, open_jobs: 9,
+    jobs_today: 6, techs_routed_today: 2, located_share: 0.92,
+  },
+  layers: {
+    jobs: { unlocated: 1, features: [
+      { id: 'sj1', status: 'in_progress', job_type: 'repair', scheduled_at: _iso(-1), total: null, technician_id: 'st1', customer_name: 'Sample: Oak St furnace', lat: 39.7456, lon: -104.9811 },
+      { id: 'sj2', status: 'scheduled', job_type: 'maintenance', scheduled_at: _iso(1), total: null, technician_id: 'st1', customer_name: 'Sample: Elm Ave tune-up', lat: 39.7289, lon: -104.9622 },
+      { id: 'sj3', status: 'scheduled', job_type: 'install', scheduled_at: _iso(2), total: null, technician_id: 'st2', customer_name: 'Sample: Pine Ct heat pump', lat: 39.7621, lon: -105.0254 },
+      { id: 'sj4', status: 'scheduled', job_type: 'repair', scheduled_at: _iso(4), total: null, technician_id: 'st2', customer_name: 'Sample: Birch Rd no-heat', lat: 39.7012, lon: -105.0101 },
+    ] },
+    leads: { unlocated: 1, features: [
+      { id: 'sl1', name: 'Sample lead A', status: 'contacted', estimated_value: 9800, lat: 39.7392, lon: -104.9403 },
+      { id: 'sl2', name: 'Sample lead B', status: 'proposal', estimated_value: 6200, lat: 39.7722, lon: -104.9903 },
+      { id: 'sl3', name: 'Sample lead C', status: 'new', estimated_value: null, lat: 39.7180, lon: -104.9550 },
+    ] },
+    techs: { basis: "Location of the tech's current or next job today. Not GPS.", features: [
+      { id: 'st1', name: 'Sample tech 1', at_job_id: 'sj1', lat: 39.7456, lon: -104.9811 },
+      { id: 'st2', name: 'Sample tech 2', at_job_id: 'sj3', lat: 39.7621, lon: -105.0254 },
+    ] },
+    routes: { basis: 'Scheduled order, straight-line distance. Not road routing.', features: [
+      { technician_id: 'st1', technician_name: 'Sample tech 1', straight_line_km: 2.6, stops: [
+        { job_id: 'sj1', lat: 39.7456, lon: -104.9811 }, { job_id: 'sj2', lat: 39.7289, lon: -104.9622 } ] },
+      { technician_id: 'st2', technician_name: 'Sample tech 2', straight_line_km: 6.9, stops: [
+        { job_id: 'sj3', lat: 39.7621, lon: -105.0254 }, { job_id: 'sj4', lat: 39.7012, lon: -105.0101 } ] },
+    ] },
+    money_at_risk: { total: 18400, unlocated_value: 2400, features: [
+      { id: 'sl1', name: 'Sample lead A', status: 'contacted', estimated_value: 9800, reason: 'follow_up_overdue', days_overdue: 6, lat: 39.7392, lon: -104.9403 },
+      { id: 'sl2', name: 'Sample lead B', status: 'proposal', estimated_value: 6200, reason: 'proposal_quiet', days_quiet: 19, lat: 39.7722, lon: -104.9903 },
+      { id: 'sl3', name: 'Sample lead C', status: 'new', estimated_value: null, reason: 'follow_up_overdue', days_overdue: 2, lat: 39.7180, lon: -104.9550 },
+    ] },
+  },
+  saved_job: {
+    plan: 'trades_pro', plan_monthly_price: 499, completed_jobs_counted: 37,
+    lookback_days: 180, average_completed_job: 1140, jobs_to_cover_plan: 1,
+    pays_for_itself_with_one_job: true, status: 'ok',
+  },
+  empty: false,
+  data_status: { unavailable: [], row_cap: 2000 },
+}
+
 export const SAMPLE_LEAK_BRIEF = {
   totals: { findings: 3, dollars_at_stake: 4850 },
   generated_at: '2026-10-03T07:00:00Z',
@@ -527,6 +575,7 @@ export const SAMPLE_GETS = [
   [/^\/messages\/channels\/[^/]+\/messages/, SAMPLE_MESSAGES],
   ['/integrations/overview', SAMPLE_INTEGRATIONS_OVERVIEW],
   ['/leaks/brief', SAMPLE_LEAK_BRIEF],
+  ['/shop-map', SAMPLE_SHOP_MAP],
   ['/audit/latest', SAMPLE_AUDIT_LATEST],
   ['/audit/history', []],
   ['/strategy/briefing', SAMPLE_STRATEGY_BRIEFING],

@@ -11,6 +11,7 @@ const navGroups = [
     label: 'Operate',
     items: [
       { to: '/app', label: 'Dashboard', icon: '▦' },
+      { to: '/app/map', label: 'Shop Map', icon: '⌖' },
       { to: '/app/messages', label: 'Signal Desk', icon: '◫' },
       { to: '/app/connections', label: 'Sources', icon: '⇄' },
     ],
