@@ -45,6 +45,7 @@ from .routers import (
     customers,
     expenses,
     integrations,
+    lead_intake,
     leads,
     leak_engine,
     map_overlay,
@@ -157,6 +158,7 @@ app.include_router(outbound.router, prefix="/api/v1")
 app.include_router(consults.router, prefix="/api/v1")
 app.include_router(organizations.router, prefix="/api/v1")
 app.include_router(leads.router, prefix="/api/v1")
+app.include_router(lead_intake.router, prefix="/api/v1")
 app.include_router(customers.router, prefix="/api/v1")
 app.include_router(sales.router, prefix="/api/v1")
 app.include_router(expenses.router, prefix="/api/v1")
