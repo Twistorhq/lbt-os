@@ -161,8 +161,25 @@ export default function SocVideoScreen({
 
   async function repost(post) {
     if (!client.repostPost) return
+    const carried = post.repostOf || post
+    if (carried.viewerReposted && client.undoRepost) {
+      // TW-1828: the pressed rail button undoes, same as the card.
+      try {
+        const root = await client.undoRepost(carried.id)
+        setNote(s.repostUndone)
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === post.id && !post.repostOf
+              ? { ...p, repostCount: root.repostCount, viewerReposted: false }
+              : p,
+          ),
+        )
+      } catch {
+        setNote(s.actionFailed)
+      }
+      return
+    }
     try {
-      const carried = post.repostOf || post
       const result = await client.repostPost(carried.id)
       if (result.status === 'not-live') {
         setNote(s.repostNotLive)
@@ -216,7 +233,7 @@ export default function SocVideoScreen({
   const commentPost = posts.find((p) => p.id === commentPostId) || null
 
   return (
-    <SocScreen title={s.videoTitle} scheme="venue">
+    <SocScreen title={s.videoTitle} scheme="venue" themed>
       <p className="soc-video__scope">{s.videoScope}</p>
       <p className="soc-video__scope">{s.scopeLocal}</p>
       <a className="soc-btn soc-btn--text" href="/social">

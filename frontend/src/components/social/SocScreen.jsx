@@ -1,3 +1,4 @@
+import { useSocialTheme } from '../../lib/socialTheme'
 import './social.css'
 
 /**
@@ -12,11 +13,23 @@ import './social.css'
  *
  * Prepared by Twistor Holdings LLC
  */
-export default function SocScreen({ step, title, children, scheme = 'day', wide = false }) {
+export default function SocScreen({
+  step,
+  title,
+  children,
+  scheme = 'day',
+  wide = false,
+  themed = false,
+}) {
+  // TW-1828: member surfaces opt in to the member's light / dark
+  // theme. The consent flow does not (pattern 01: a day surface by
+  // decision), and the venue scheme stays dark in both themes.
+  const [theme] = useSocialTheme()
   return (
     <main
       className={wide ? 'soc-screen soc-screen--wide' : 'soc-screen'}
       data-social-scheme={scheme}
+      data-social-theme={themed ? theme : 'light'}
     >
       <div className={wide ? 'soc-screen__inner soc-screen__inner--wide' : 'soc-screen__inner'}>
         {step ? <p className="soc-step">{step}</p> : null}

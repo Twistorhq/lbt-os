@@ -49,7 +49,7 @@ export default function SocStandingScreen({ locale = 'en', fetchStanding = fetch
   }, [fetchStanding])
 
   return (
-    <SocScreen title={s.standing.title}>
+    <SocScreen title={s.standing.title} themed>
       {state.status === 'loading' ? (
         <p className="soc-body" role="status">
           {s.standing.loading}

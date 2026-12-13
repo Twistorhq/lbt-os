@@ -257,7 +257,11 @@ def seed_demo_db(now: datetime | None = None) -> tuple[DemoDb, list[dict]]:
     tomas = _seed_member(db)
 
     profiles = [
-        (maya, "Maya Torres", "LoHi. Block captain, porch gardener, out most weekends."),
+        (
+            maya,
+            "Maya Torres",
+            "LoHi. Block captain, porch gardener, out most weekends.",
+        ),
         (deshawn, "Deshawn Carter", "Five Points. Pickup runs and night rides."),
         (priya, "Priya Nair", "Wash Park. New to Denver, finding my people."),
         (tomas, "Tomás Rivera", "Capitol Hill. Hosts the alley potluck."),
@@ -300,7 +304,9 @@ def seed_demo_db(now: datetime | None = None) -> tuple[DemoDb, list[dict]]:
     follow(tomas, maya, now - timedelta(days=1))
 
     def post(author, when, **kwargs):
-        return service.create_post(db, UUID(author), models.PostCreate(**kwargs), now=when)
+        return service.create_post(
+            db, UUID(author), models.PostCreate(**kwargs), now=when
+        )
 
     quick = post(
         deshawn,
@@ -349,7 +355,11 @@ def seed_demo_db(now: datetime | None = None) -> tuple[DemoDb, list[dict]]:
         now=now - timedelta(hours=1, minutes=30),
     )
     service.add_reaction(
-        db, UUID(maya), UUID(quick["id"]), "like", now=now - timedelta(hours=2, minutes=45)
+        db,
+        UUID(maya),
+        UUID(quick["id"]),
+        "like",
+        now=now - timedelta(hours=2, minutes=45),
     )
     service.add_reaction(
         db, UUID(priya), UUID(video["id"]), "like", now=now - timedelta(minutes=50)
@@ -360,7 +370,9 @@ def seed_demo_db(now: datetime | None = None) -> tuple[DemoDb, list[dict]]:
 
     # The seeded repost: Priya reposts Deshawn's metro post, so it
     # sits on Maya's timeline through her follow of Priya.
-    service.repost_post(db, UUID(priya), UUID(quick["id"]), now=now - timedelta(minutes=25))
+    service.repost_post(
+        db, UUID(priya), UUID(quick["id"]), now=now - timedelta(minutes=25)
+    )
 
     nye = datetime(2026, 12, 31, 20, 0, tzinfo=timezone.utc)
     db.seed(
@@ -398,7 +410,11 @@ def seed_demo_db(now: datetime | None = None) -> tuple[DemoDb, list[dict]]:
 
     members = [
         {"user_id": maya, "display_name": "Maya Torres", "home_metro": DEMO_METRO},
-        {"user_id": deshawn, "display_name": "Deshawn Carter", "home_metro": DEMO_METRO},
+        {
+            "user_id": deshawn,
+            "display_name": "Deshawn Carter",
+            "home_metro": DEMO_METRO,
+        },
         {"user_id": priya, "display_name": "Priya Nair", "home_metro": DEMO_METRO},
         {"user_id": tomas, "display_name": "Tomás Rivera", "home_metro": DEMO_METRO},
     ]

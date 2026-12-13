@@ -11,6 +11,7 @@ import SocSafetyCard from './SocSafetyCard'
 import { fill, getStrings } from './strings'
 import { feedEntryKey } from '../../lib/socialFeed'
 import { liveFeedClient } from '../../lib/socialFeedClient'
+import { bindThemeMember } from '../../lib/socialTheme'
 import './social.css'
 
 /**
@@ -66,6 +67,10 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
   const [groupFilter, setGroupFilter] = useState(null)
   const [notifState, setNotifState] = useState({ status: 'loading', notifications: [] })
   const [notifOpen, setNotifOpen] = useState(false)
+  const [notifNote, setNotifNote] = useState(null)
+  const [groupNote, setGroupNote] = useState(null)
+  // TW-1828: a shared link (/social?post=<id>) pins that post on top.
+  const [shared, setShared] = useState({ status: 'none', post: null })
 
   const loadFeed = useCallback(
     async (filter) => {
@@ -140,6 +145,7 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
         if (!live) return
         setPosts(feed)
         setMe(profile)
+        if (profile && profile.userId) bindThemeMember(profile.userId)
         setGroups(groupList || [])
         setListings(listingList || [])
         setState({ status: 'ready' })
@@ -173,6 +179,29 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
         if (live) setNotifState({ status: 'error', notifications: [] })
       }
     })()
+    return () => {
+      live = false
+    }
+  }, [client])
+
+  useEffect(() => {
+    let live = true
+    let postId = null
+    try {
+      postId = new URLSearchParams(window.location.search).get('post')
+    } catch {
+      postId = null
+    }
+    if (!postId || !client.fetchPost) return undefined
+    setShared({ status: 'loading', post: null })
+    client
+      .fetchPost(postId)
+      .then((res) => {
+        if (live) setShared(res)
+      })
+      .catch(() => {
+        if (live) setShared({ status: 'error', post: null })
+      })
     return () => {
       live = false
     }
@@ -317,23 +346,105 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
         }
       }),
     )
+    // TW-1828: the pinned shared post takes the same update.
+    setShared((prev) =>
+      prev.post && prev.post.id === updated.id
+        ? {
+            ...prev,
+            post: prev.post.repostOf
+              ? updated
+              : {
+                  ...updated,
+                  repostedById: prev.post.repostedById,
+                  repostedByName: prev.post.repostedByName,
+                },
+          }
+        : prev,
+    )
+  }
+
+  function handleRepostUndone(rootId) {
+    // TW-1828: the viewer's own repost entry leaves their timeline,
+    // in either shape: a direct repost post (repostOf embed) or a
+    // fan-out entry of the root annotated with the viewer (TW-1827).
+    const mine = me ? me.userId : null
+    setPosts((prev) =>
+      prev.filter((p) => {
+        if (!mine) return true
+        if (p.repostOf) return !(p.repostOf.id === rootId && p.authorId === mine)
+        return !(p.id === rootId && p.repostedById === mine)
+      }),
+    )
   }
 
   async function handleJoin(groupId) {
+    setGroupNote(null)
     try {
       const updated = await client.joinGroup(groupId)
       if (updated) setGroups(updated)
-    } catch {
-      // Join failures keep the current list; the member can retry.
+      return updated
+    } catch (err) {
+      // TW-1828: a failed join says so; the list stays as it was.
+      setGroupNote(s.joinFailed)
+      throw err
     }
+  }
+
+  // The search dropdown's actions ride the same handlers as the
+  // rails, so a follow or join from search updates every surface.
+  async function handleSearchFollow(member) {
+    const result =
+      member.viewerFollowing === true
+        ? await client.unfollowMember(member.userId)
+        : await client.followMember(member.userId)
+    if (result && result.status === 'ready' && result.profile) {
+      await handleProfileUpdated(result.profile)
+      return result.profile
+    }
+    throw new Error('follow did not resolve')
+  }
+
+  async function handleSearchJoin(groupId) {
+    return handleJoin(groupId)
   }
 
   async function handleMarkAllRead() {
     if (!client.markAllNotificationsRead) return
+    setNotifNote(null)
     try {
       setNotifState(await client.markAllNotificationsRead())
     } catch {
-      // Leave the unread state as-is on failure.
+      setNotifNote(s.actionFailed)
+    }
+  }
+
+  async function handleMarkRead(notificationId) {
+    if (!client.markNotificationRead) return
+    setNotifNote(null)
+    try {
+      setNotifState(await client.markNotificationRead(notificationId))
+    } catch {
+      setNotifNote(s.actionFailed)
+    }
+  }
+
+  async function handleBlocked(userId) {
+    // A block severs follows both ways and hides the pair from each
+    // other; the feed and the directory re-read behind it.
+    setPosts((prev) =>
+      prev.filter(
+        (p) => p.authorId !== userId && (!p.repostOf || p.repostOf.authorId !== userId),
+      ),
+    )
+    setMembersState((prev) =>
+      prev.status === 'ready'
+        ? { ...prev, members: prev.members.filter((m) => m.userId !== userId) }
+        : prev,
+    )
+    try {
+      await loadFeed(groupFilter)
+    } catch {
+      // keep the filtered feed
     }
   }
 
@@ -428,7 +539,7 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
                     <button
                       type="button"
                       className="soc-btn soc-btn--primary"
-                      onClick={() => handleJoin(g.id)}
+                      onClick={() => handleJoin(g.id).catch(() => {})}
                     >
                       {s.join}
                     </button>
@@ -438,6 +549,11 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
               </ul>
               {discoverGroups.length > 0 ? (
                 <p className="soc-body">{s.groupsDiscover}</p>
+              ) : null}
+              {groupNote ? (
+                <p className="soc-card__share-note" role="alert">
+                  {groupNote}
+                </p>
               ) : null}
             </>
           )}
@@ -572,12 +688,12 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
           )}
         </section>
 
-        <SocSafetyCard locale={locale} />
+        <SocSafetyCard locale={locale} client={client} />
       </>
     ) : null
 
   return (
-    <SocScreen title={s.title} wide>
+    <SocScreen title={s.title} wide themed>
       <SocShell
         locale={locale}
         me={me}
@@ -594,6 +710,9 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
             />
           ) : null
         }
+        client={client}
+        onFollow={handleSearchFollow}
+        onJoin={handleSearchJoin}
         overlay={
           notifOpen ? (
             <SocNotificationsPanel
@@ -601,6 +720,8 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
               state={notifState}
               onClose={() => setNotifOpen(false)}
               onMarkAllRead={handleMarkAllRead}
+              onMarkRead={handleMarkRead}
+              note={notifNote}
             />
           ) : null
         }
@@ -670,6 +791,37 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
               </div>
             ) : null}
 
+            {shared.status === 'ready' && shared.post ? (
+              <section className="soc-feed__shared" aria-label={s.sharedPostTitle}>
+                <h2 className="soc-section-title">{s.sharedPostTitle}</h2>
+                <SocPostCard
+                  locale={locale}
+                  post={shared.post}
+                  me={me}
+                  groupName={
+                    shared.post.groupId ? groupNameById.get(shared.post.groupId) : null
+                  }
+                  profiles={profiles}
+                  client={client}
+                  onPostUpdated={handlePostUpdated}
+                  onReposted={handleReposted}
+                  onRepostUndone={handleRepostUndone}
+                  onProfileUpdated={handleProfileUpdated}
+                  onBlocked={handleBlocked}
+                />
+              </section>
+            ) : null}
+            {shared.status === 'unavailable' ? (
+              <p className="soc-body" role="status">
+                {s.sharedPostUnavailable}
+              </p>
+            ) : null}
+            {shared.status === 'error' ? (
+              <p className="soc-body" role="alert">
+                {s.sharedPostError}
+              </p>
+            ) : null}
+
             {posts.length === 0 ? (
               <section className="soc-feed__empty">
                 <h2 className="soc-section-title">{s.emptyTitle}</h2>
@@ -688,7 +840,9 @@ export default function SocFeedScreen({ locale = 'en', client = liveFeedClient }
                     client={client}
                     onPostUpdated={handlePostUpdated}
                     onReposted={handleReposted}
+                    onRepostUndone={handleRepostUndone}
                     onProfileUpdated={handleProfileUpdated}
+                    onBlocked={handleBlocked}
                   />
                 ))}
               </div>

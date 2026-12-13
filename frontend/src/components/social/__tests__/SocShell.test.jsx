@@ -6,12 +6,12 @@
 // Social wordmark, center navigation, and the live notifications
 // bell; left and right rails carrying the member card, groups,
 // local people, tonight's listings, and the safety card; and a
-// search field that says honestly that member search is not live
-// yet instead of pretending to search.
+// search field that searches for real (TW-1828), plus the theme toggle.
 import { describe, it, expect } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import SocFeedScreen from '../SocFeedScreen'
 import { createFixtureFeedClient } from '../../../lib/socialFeedClient'
+import { resetThemeForTests } from '../../../lib/socialTheme'
 
 function renderFeed(client = createFixtureFeedClient()) {
   return render(<SocFeedScreen client={client} />)
@@ -67,14 +67,41 @@ describe('SocShell (TW-1826)', () => {
     ).toBeInTheDocument()
   })
 
-  it('says honestly that member search is not live yet', async () => {
+  it('TW-1828: searches for real and groups results People / Groups / Nights', async () => {
     renderFeed()
-    const input = screen.getByRole('searchbox', { name: 'Search Social' })
-    fireEvent.change(input, { target: { value: 'alex' } })
-    fireEvent.submit(input.closest('form'))
-    expect(
-      await screen.findByText(/Member search is not live yet/),
-    ).toBeInTheDocument()
+    const input = screen.getByRole('combobox', { name: 'Search Social' })
+    fireEvent.change(input, { target: { value: 'lohi' } })
+    const panel = await screen.findByTestId('search-panel')
+    expect(await within(panel).findByText('Groups')).toBeInTheDocument()
+    expect(within(panel).getByText('LoHi Run Club')).toBeInTheDocument()
+    expect(screen.queryByText(/not live yet/)).toBeNull()
+  })
+
+  it('TW-1828: search keyboard runs the result action and empty is honest', async () => {
+    renderFeed()
+    const input = screen.getByRole('combobox', { name: 'Search Social' })
+    fireEvent.change(input, { target: { value: 'blair' } })
+    const panel = await screen.findByTestId('search-panel')
+    const follow = await within(panel).findByRole('button', { name: 'Follow' })
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(input).toHaveAttribute('aria-activedescendant')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(follow).toHaveTextContent('Following'))
+    fireEvent.change(input, { target: { value: 'zzzz' } })
+    expect(await screen.findByText(/No people, groups, or nights match/)).toBeInTheDocument()
+  })
+
+  it('TW-1828: the theme toggle flips the member surface and persists', async () => {
+    resetThemeForTests()
+    window.localStorage.clear()
+    renderFeed()
+    const main = document.querySelector('main.soc-screen')
+    const before = main.getAttribute('data-social-theme')
+    fireEvent.click(screen.getByTestId('theme-toggle'))
+    const after = main.getAttribute('data-social-theme')
+    expect(after).not.toBe(before)
+    expect(['light', 'dark']).toContain(after)
+    expect(window.localStorage.getItem('twistor.social.theme')).toBe(after)
   })
 
   it('carries the member card and the member groups in the left rail', async () => {
@@ -117,7 +144,7 @@ describe('SocShell (TW-1826)', () => {
     expect(within(safety).getByText('Your safety net')).toBeInTheDocument()
     fireEvent.click(within(safety).getByRole('button', { name: 'How it works' }))
     expect(
-      within(safety).getByText(/welfare alert to your contacts/),
+      within(safety).getByText(/alerts the first contact you added/),
     ).toBeInTheDocument()
   })
 
