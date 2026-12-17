@@ -16,10 +16,12 @@ primary_region = "den"  # Denver — closest to home
 [http_service]
   internal_port = 8000
   force_https = true
-  # Free-tier friendly: sleep when idle, wake on request.
+  # TW-1938: keep one machine awake for the Jan 1 Social launch so
+  # the first member request never pays a cold start. Extra machines
+  # still stop when idle and wake on request.
   auto_stop_machines = "stop"
   auto_start_machines = true
-  min_machines_running = 0
+  min_machines_running = 1
   processes = ["app"]
 
   [[http_service.checks]]
