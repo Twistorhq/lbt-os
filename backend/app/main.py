@@ -13,6 +13,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .agent_front_door import router as agent_front_door_router
 from .agent_identity import router as agent_identity_router
 from .agent_jobs import router as agent_jobs_router
 from .agentperms import router as agentperms_router
@@ -137,6 +138,8 @@ async def request_lifecycle(request: Request, call_next) -> Response:
 
 
 # --- Routers ---
+# Agent front door: /robots.txt and /llms.txt at the host root.
+app.include_router(agent_front_door_router)
 app.include_router(identity_router.router, prefix="/api/v1")
 app.include_router(identity_oauth.oauth_router, prefix="/api/v1")
 app.include_router(identity_saml.saml_router, prefix="/api/v1")
