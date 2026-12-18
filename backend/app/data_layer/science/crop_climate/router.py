@@ -13,8 +13,9 @@ Mounted (at integration, Dre's pass) under /data/v1/science/crop_climate/:
 
 Tolling (TW-549) + paywall (TW-599): every served call is metered via
 paywall.metered_toll (dynamic derivative pricing: volume multiplier on
-trailing-30d science spend); every READ needs an active Twistor subscription
-(402 otherwise). Excel downloads at GET /datasets/{version}/download carry a
+trailing-30d science spend); every READ needs an org-bound API key (TW-1950: org resolved from the
+credential, never the X-Org-Id header) plus an active Twistor
+subscription (402 otherwise). Excel downloads at GET /datasets/{version}/download carry a
 one-time fee on top of the subscription: the dataset's live curve price
 (pennies, hard-capped at $0.10 per download; large = API only).
 Idempotency key = f"sci:{request_id}".
@@ -37,7 +38,12 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 
 from .. import paywall
-from ..auth import enforce_lab_binding, require_science_key
+from ..auth import (
+    enforce_lab_binding,
+    org_id_for_key,
+    require_science_key,
+    require_science_read_key,
+)
 from . import models, schemas
 
 log = logging.getLogger(__name__)
@@ -88,8 +94,16 @@ def _toll_db(store: models.CropClimateStore):
     return getattr(store, "_db", store)
 
 
-def _gate(store: models.CropClimateStore, org_id: str | None) -> str:
-    """TW-599 paywall: subscription (402) + rate limit (429, TW-608)."""
+def _gate(store: models.CropClimateStore, x_api_key: str | None,
+          x_org_id: str | None = None) -> str:
+    """TW-1950 credential gate + TW-599 paywall.
+
+    The org is resolved from the org-bound API key (401/403 otherwise);
+    X-Org-Id is advisory and must match the binding. Then subscription
+    (402) + rate limit (429, TW-608) run against that bound org.
+    """
+    _, org_id = require_science_read_key(
+        x_api_key, _toll_db(store), "crop_climate", x_org_id)
     return paywall.gate(_toll_db(store), org_id)
 
 
@@ -206,8 +220,9 @@ def _version_or_404(store: models.CropClimateStore, version: str):
 @router.get("/datasets", response_model=schemas.Envelope)
 def list_datasets(request: Request, response: Response = None,
                   x_org_id: Annotated[str | None, Header()] = None,
+                  x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
                   store: models.CropClimateStore = Depends(get_store)):
-    org_id = _gate(store, x_org_id)
+    org_id = _gate(store, x_api_key, x_org_id)
     request_id = _request_id(request)
     _toll(request_id, EVENT_QUERY, org_id=org_id,
           source_type="sci_dataset_versions", store=store)
@@ -225,9 +240,10 @@ def list_datasets(request: Request, response: Response = None,
 @router.get("/datasets/{version}", response_model=schemas.Envelope)
 def get_dataset(version: str, request: Request, response: Response = None,
                 x_org_id: Annotated[str | None, Header()] = None,
+                x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
                 store: models.CropClimateStore = Depends(get_store)):
+    org_id = _gate(store, x_api_key, x_org_id)  # credential gate before data
     v = _version_or_404(store, version)
-    org_id = _gate(store, x_org_id)
     request_id = _request_id(request)
     _toll(request_id, EVENT_QUERY, org_id=org_id,
           source_type="sci_dataset_versions", source_id=v.id, store=store)
@@ -251,16 +267,17 @@ def query_gold(
     version: Annotated[str | None, Query()] = None,
     bulk: Annotated[bool, Query()] = False,
     x_org_id: Annotated[str | None, Header()] = None,
+    x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
     store: models.CropClimateStore = Depends(get_store),
 ):
     """Gold query. split defaults to 'train' — the benchmark's withheld
     'test_future' rows are never served with yields; they come back masked."""
+    org_id = _gate(store, x_api_key, x_org_id)  # credential gate before data
     try:
         rows = store.query_gold(version=version, genotype=genotype,
                                 location=location, year=year, split=split)
     except models.StoreError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    org_id = _gate(store, x_org_id)
     resolved = store.get_version(version) if version else store.list_versions()[-1]
     # TW-606: neutral data toll -- rows_served x per-row rate, converging to
     # the dataset's current download price on a full pull. Replaces the flat
@@ -275,13 +292,14 @@ def query_gold(
 @router.get("/query/{gold_id}/provenance", response_model=schemas.Envelope)
 def gold_provenance(gold_id: str, request: Request, response: Response = None,
                     x_org_id: Annotated[str | None, Header()] = None,
+                    x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
                     store: models.CropClimateStore = Depends(get_store)):
+    org_id = _gate(store, x_api_key, x_org_id)  # credential gate before data
     try:
         chain = store.provenance_chain(gold_id)
     except models.StoreError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     version = store.versions[chain["gold"]["dataset_version_id"]]
-    org_id = _gate(store, x_org_id)
     request_id = _request_id(request)
     _toll(request_id, EVENT_QUERY, org_id=org_id,
           source_type="sci_crop_gold", source_id=gold_id, store=store)
@@ -292,8 +310,9 @@ def gold_provenance(gold_id: str, request: Request, response: Response = None,
 @router.get("/benchmarks", response_model=schemas.Envelope)
 def list_benchmarks(request: Request, response: Response = None,
                      x_org_id: Annotated[str | None, Header()] = None,
+                     x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
                      store: models.CropClimateStore = Depends(get_store)):
-    org_id = _gate(store, x_org_id)
+    org_id = _gate(store, x_api_key, x_org_id)
     request_id = _request_id(request)
     _toll(request_id, EVENT_BENCHMARK, org_id=org_id,
           source_type="sci_benchmarks", store=store)
@@ -317,7 +336,7 @@ def ingest_batch(payload: schemas.IngestRequest, request: Request,
         raise HTTPException(status_code=422,
                             detail=f"unknown lab_id {payload.lab_id}")
     request_id = _request_id(request)
-    org_id = x_org_id or "public"
+    org_id = org_id_for_key(key, x_org_id, fallback="public")
     if not payload.collector_signature:
         # quarantine: unsigned payloads never promote
         dead = [{"index": i, "error": "missing collector_signature: quarantined"}
@@ -365,12 +384,12 @@ def ingest_batch(payload: schemas.IngestRequest, request: Request,
                      "location": raw.get("location")}
             dead_letters.append(entry)
             store.dead_letters.append(entry)
-    _toll(request_id, EVENT_INGEST, org_id=x_org_id or "public", quantity=accepted,
+    _toll(request_id, EVENT_INGEST, org_id=org_id, quantity=accepted,
           source_type="sci_bronze_artifacts", source_id=artifact.id, store=store)
     result = schemas.IngestResponse(accepted=accepted, rejected=rejected,
                                   receipt_ids=receipts,
                                   dead_letters=dead_letters)
-    return paywall.finalize(result, _toll_db(store), x_org_id or "public",
+    return paywall.finalize(result, _toll_db(store), org_id,
                             request_id, response)
 
 
@@ -380,9 +399,10 @@ def correction_feed(
     response: Response = None,
     dataset: Annotated[str, Query()] = models.DATASET_NAME,
     x_org_id: Annotated[str | None, Header()] = None,
+    x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
     store: models.CropClimateStore = Depends(get_store),
 ):
-    org_id = _gate(store, x_org_id)
+    org_id = _gate(store, x_api_key, x_org_id)
     request_id = _request_id(request)
     _toll(request_id, EVENT_QUERY, org_id=org_id,
           source_type="sci_corrections", store=store)
@@ -401,6 +421,7 @@ def file_correction(payload: schemas.CorrectionCreate, request: Request,
     History is never mutated."""
     key = require_science_key(x_api_key, store, "crop_climate")
     enforce_lab_binding(key, [str(payload.corrected_by)])
+    org_id = org_id_for_key(key, x_org_id, fallback="public")
     try:
         new_version = store.correct_measurement(
             silver_id=payload.corrects_silver_id,
@@ -411,24 +432,25 @@ def file_correction(payload: schemas.CorrectionCreate, request: Request,
     except models.StoreError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     request_id = _request_id(request)
-    _toll(request_id, EVENT_INGEST, org_id=x_org_id or "public",
+    _toll(request_id, EVENT_INGEST, org_id=org_id,
           source_type="sci_corrections", source_id=new_version.id, store=store)
     result = _dataset_envelope(store, new_version, {"new_version": new_version.semver,
                                                   "supersedes": new_version.supersedes_id})
-    return paywall.finalize(result, _toll_db(store), x_org_id or "public",
+    return paywall.finalize(result, _toll_db(store), org_id,
                             request_id, response)
 
 
 @router.get("/datasets/{version}/download")
 def download_dataset(version: str, request: Request,
                      x_org_id: Annotated[str | None, Header()] = None,
+                     x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
                      store: models.CropClimateStore = Depends(get_store)):
     """Excel download: subscription + one-time curve fee (TW-606).
 
     Small/medium tiers only -- large datasets are API-only (403). The fee
     is the dataset's live curve price: pennies, hard-capped at $0.10.
     """
-    org_id = _gate(store, x_org_id)
+    org_id = _gate(store, x_api_key, x_org_id)
     v = _version_or_404(store, version)
     tier = paywall.dataset_tier(v.row_count)
     paywall.check_excel_delivery(tier, v.row_count)

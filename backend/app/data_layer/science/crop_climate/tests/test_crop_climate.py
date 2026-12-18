@@ -34,6 +34,7 @@ def store():
             "key_prefix": "test-key",
             "label": "test key",
             "lab_id": None,
+            "org_id": "org-1",  # TW-1950: org-bound credential
             "scopes": ["science:crop_climate:write"],
             "rate_limit_per_min": 60,
             "is_active": True,
@@ -407,7 +408,7 @@ def _test_client(seeded_store):
 def test_api_query_defaults_to_train_no_leak(seeded_store):
     client = _test_client(seeded_store)
     resp = client.get("/data/v1/science/crop_climate/query",
-                       headers={"X-Org-Id": "org-1"})
+                       headers={"X-API-Key": "test-key-crop"})
     assert resp.status_code == 200
     rows = resp.json()["data"]
     assert rows
@@ -419,7 +420,7 @@ def test_api_test_future_masks_yields(seeded_store):
     client = _test_client(seeded_store)
     resp = client.get(
         "/data/v1/science/crop_climate/query", params={"split": "test_future"},
-        headers={"X-Org-Id": "org-1"},
+        headers={"X-API-Key": "test-key-crop"},
     )
     assert resp.status_code == 200
     rows = resp.json()["data"]
@@ -430,7 +431,7 @@ def test_api_test_future_masks_yields(seeded_store):
 def test_api_benchmarks_carry_hidden_split_hash(seeded_store):
     client = _test_client(seeded_store)
     resp = client.get("/data/v1/science/crop_climate/benchmarks",
-                       headers={"X-Org-Id": "org-1"})
+                       headers={"X-API-Key": "test-key-crop"})
     assert resp.status_code == 200
     benchmarks = resp.json()["data"]
     bench = next(b for b in benchmarks if b["name"] == "climateshift-1")
@@ -572,18 +573,22 @@ def test_hemp_ingest_carries_traits(seeded_store):
 # ------------------------------------------------------------------
 def test_reads_require_subscription(seeded_store):
     client = _test_client(seeded_store)
-    # no org header -> 402
-    assert client.get("/data/v1/science/crop_climate/query").status_code == 402
-    assert client.get("/data/v1/science/crop_climate/datasets").status_code == 402
-    assert client.get("/data/v1/science/crop_climate/benchmarks").status_code == 402
-    # unknown org -> 402
+    # TW-1950: no credential -> 401 (X-Org-Id alone serves nothing)
+    assert client.get("/data/v1/science/crop_climate/query").status_code == 401
+    assert client.get("/data/v1/science/crop_climate/datasets").status_code == 401
+    assert client.get("/data/v1/science/crop_climate/benchmarks").status_code == 401
     r = client.get("/data/v1/science/crop_climate/query",
-                   headers={"X-Org-Id": "org-nope"})
-    assert r.status_code == 402
+                   headers={"X-Org-Id": "org-1"})
+    assert r.status_code == 401
+    # header org mismatching the key binding -> 403
+    r = client.get("/data/v1/science/crop_climate/query",
+                   headers={"X-API-Key": "test-key-crop",
+                            "X-Org-Id": "org-nope"})
+    assert r.status_code == 403
     # inactive subscription -> 402
     seeded_store.organizations[0]["subscription_status"] = "past_due"
     r = client.get("/data/v1/science/crop_climate/query",
-                   headers={"X-Org-Id": "org-1"})
+                   headers={"X-API-Key": "test-key-crop"})
     assert r.status_code == 402
     seeded_store.organizations[0]["subscription_status"] = "active"
 
@@ -591,7 +596,7 @@ def test_reads_require_subscription(seeded_store):
 def test_download_excel_curve_fee(seeded_store):
     client = _test_client(seeded_store)
     r = client.get("/data/v1/science/crop_climate/datasets/1.0.0/download",
-                   headers={"X-Org-Id": "org-1"})
+                   headers={"X-API-Key": "test-key-crop"})
     assert r.status_code == 200
     assert "spreadsheetml.sheet" in r.headers["content-type"]
     assert r.content[:4] == b"PK\x03\x04"
@@ -605,5 +610,6 @@ def test_download_excel_curve_fee(seeded_store):
 
 def test_download_requires_subscription(seeded_store):
     client = _test_client(seeded_store)
+    # TW-1950: no credential -> 401 before any subscription check
     r = client.get("/data/v1/science/crop_climate/datasets/1.0.0/download")
-    assert r.status_code == 402
+    assert r.status_code == 401

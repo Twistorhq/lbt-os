@@ -25,7 +25,8 @@ raise ValueError in the toll service; we log and continue (tolling never
 breaks serving).
 
 Auth: X-API-Key (sci_api_keys, scoped) on mutations; every read needs an
-active Twistor subscription (402 otherwise) — TW-599 paywall, day one.
+org-bound API key (TW-1950: org resolved from the credential, never the
+X-Org-Id header) plus an active Twistor subscription (402 otherwise).
 
 Paywall (TW-599): subscription gate via paywall.require_active_subscription;
 API tolls metered with dynamic derivative pricing
@@ -45,7 +46,12 @@ from fastapi import APIRouter, Header, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
 from .. import paywall
-from ..auth import enforce_lab_binding, require_science_key
+from ..auth import (
+    enforce_lab_binding,
+    org_id_for_key,
+    require_science_key,
+    require_science_read_key,
+)
 from . import models, schemas
 
 log = logging.getLogger(__name__)
@@ -440,9 +446,6 @@ def _request_id(request: Request, x_request_id: str | None) -> str:
     return x_request_id or request.headers.get("x-request-id") or uuid.uuid4().hex
 
 
-def _org_id(x_org_id: str | None) -> str:
-    return x_org_id or "unscoped"
-
 
 def _db() -> Any:
     from app.database import get_db
@@ -459,9 +462,11 @@ def http_list_datasets(
     response: Response = None,
     x_request_id: str | None = Header(default=None),
     x_org_id: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
 ):
     db = _db()
-    org_id = _gate(db, _org_id(x_org_id))
+    _, _bound_org = require_science_read_key(x_api_key, db, "carbon", x_org_id)
+    org_id = _gate(db, _bound_org)
     request_id = _request_id(request, x_request_id)
     result = list_dataset_versions(db, org_id, request_id)
     return paywall.finalize(result, db, org_id, request_id, response)
@@ -474,9 +479,11 @@ def http_get_dataset_version(
     response: Response = None,
     x_request_id: str | None = Header(default=None),
     x_org_id: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
 ):
     db = _db()
-    org_id = _gate(db, _org_id(x_org_id))
+    _, _bound_org = require_science_read_key(x_api_key, db, "carbon", x_org_id)
+    org_id = _gate(db, _bound_org)
     request_id = _request_id(request, x_request_id)
     result = get_dataset_version(db, version, org_id, request_id)
     return paywall.finalize(result, db, org_id, request_id, response)
@@ -494,9 +501,11 @@ def http_query_gold(
     limit: int = Query(default=100, ge=1, le=10000),
     x_request_id: str | None = Header(default=None),
     x_org_id: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
 ):
     db = _db()
-    org_id = _gate(db, _org_id(x_org_id))
+    _, _bound_org = require_science_read_key(x_api_key, db, "carbon", x_org_id)
+    org_id = _gate(db, _bound_org)
     request_id = _request_id(request, x_request_id)
     result = query_gold(
         db, org_id, request_id,
@@ -513,9 +522,11 @@ def http_list_benchmarks(
     response: Response = None,
     x_request_id: str | None = Header(default=None),
     x_org_id: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
 ):
     db = _db()
-    org_id = _gate(db, _org_id(x_org_id))
+    _, _bound_org = require_science_read_key(x_api_key, db, "carbon", x_org_id)
+    org_id = _gate(db, _bound_org)
     request_id = _request_id(request, x_request_id)
     result = list_benchmarks(db, org_id, request_id)
     return paywall.finalize(result, db, org_id, request_id, response)
@@ -527,9 +538,11 @@ def http_blind_plots(
     response: Response = None,
     x_request_id: str | None = Header(default=None),
     x_org_id: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
 ):
     db = _db()
-    org_id = _gate(db, _org_id(x_org_id))
+    _, _bound_org = require_science_read_key(x_api_key, db, "carbon", x_org_id)
+    org_id = _gate(db, _bound_org)
     request_id = _request_id(request, x_request_id)
     result = list_blind_plots(db, org_id, request_id)
     return paywall.finalize(result, db, org_id, request_id, response)
@@ -548,8 +561,9 @@ def http_blind_submit(
     key = require_science_key(x_api_key, db, "carbon")
     enforce_lab_binding(key, [])
     request_id = _request_id(request, x_request_id)
-    result = submit_blind(db, sub, _org_id(x_org_id), request_id)
-    return paywall.finalize(result, db, _org_id(x_org_id), request_id, response)
+    org_id = org_id_for_key(key, x_org_id)
+    result = submit_blind(db, sub, org_id, request_id)
+    return paywall.finalize(result, db, org_id, request_id, response)
 
 
 @router.get("/datasets/{version}/download")
@@ -558,6 +572,7 @@ def http_download_dataset(
     request: Request,
     x_request_id: str | None = Header(default=None),
     x_org_id: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
 ) -> StreamingResponse:
     """Excel download: subscription + one-time curve fee (TW-606).
 
@@ -565,7 +580,8 @@ def http_download_dataset(
     is the dataset's live curve price: pennies, hard-capped at $0.10.
     """
     db = _db()
-    org_id = _gate(db, _org_id(x_org_id))
+    _, _bound_org = require_science_read_key(x_api_key, db, "carbon", x_org_id)
+    org_id = _gate(db, _bound_org)
     request_id = _request_id(request, x_request_id)
     row = get_dataset_version(db, version, org_id, request_id).data
     row_count = row["row_count"]
@@ -621,6 +637,6 @@ def http_ingest_batch(
     key = require_science_key(x_api_key, db, "carbon")
     enforce_lab_binding(key, [str(m.lab_id) for m in batch.measurements])
     request_id = _request_id(request, x_request_id)
-    org_id = _org_id(x_org_id)
+    org_id = org_id_for_key(key, x_org_id)
     result = ingest_batch(db, batch, org_id, request_id)
     return paywall.finalize(result, db, org_id, request_id, response)

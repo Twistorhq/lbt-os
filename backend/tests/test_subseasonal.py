@@ -429,8 +429,19 @@ def test_envelope_contract():
 # TW-599 paywall: subscription gate + Excel download (HTTP layer)
 # ------------------------------------------------------------------
 def _http_db():
+    from app.data_layer.science.auth import hash_key
+
     return FakeDB({
         "organizations": [{"id": "org-1", "subscription_status": "active"}],
+        # TW-1950: reads require an org-bound API key (org from credential,
+        # never the X-Org-Id header).
+        "sci_api_keys": [{
+            "id": "key-http", "key_hash": hash_key("test-key-subseasonal-read"),
+            "key_prefix": "test-key", "label": "test read key",
+            "lab_id": None, "org_id": "org-1",
+            "scopes": ["science:subseasonal:read"],
+            "rate_limit_per_min": 600, "is_active": True,
+        }],
         "toll_events": [],
         "sci_dataset_versions": _versions(),
         "sci_subseasonal_gold": [],
@@ -454,18 +465,19 @@ def _http_client(monkeypatch, db):
 def test_http_query_requires_subscription(monkeypatch):
     db = _http_db()
     client = _http_client(monkeypatch, db)
-    # no org header -> 402
-    r = client.get("/data/v1/science/subseasonal/query")
-    assert r.status_code == 402
-    # inactive org -> 402
-    db._tables["organizations"][0]["subscription_status"] = "past_due"
+    # TW-1950: X-Org-Id alone is not a credential -> 401, nothing served
     r = client.get("/data/v1/science/subseasonal/query",
                    headers={"X-Org-Id": "org-1"})
+    assert r.status_code == 401
+    # inactive org -> 402 (org resolved from the bound key)
+    db._tables["organizations"][0]["subscription_status"] = "past_due"
+    r = client.get("/data/v1/science/subseasonal/query",
+                   headers={"X-API-Key": "test-key-subseasonal-read"})
     assert r.status_code == 402
     # active org -> 200
     db._tables["organizations"][0]["subscription_status"] = "active"
     r = client.get("/data/v1/science/subseasonal/query",
-                   headers={"X-Org-Id": "org-1"})
+                   headers={"X-API-Key": "test-key-subseasonal-read"})
     assert r.status_code == 200
 
 
@@ -485,7 +497,7 @@ def test_http_download_excel_small_tier(monkeypatch):
     ]
     client = _http_client(monkeypatch, db)
     r = client.get("/data/v1/science/subseasonal/datasets/1.0.0/download",
-                   headers={"X-Org-Id": "org-1"})
+                   headers={"X-API-Key": "test-key-subseasonal-read"})
     assert r.status_code == 200
     assert "spreadsheetml.sheet" in r.headers["content-type"]
     assert r.content[:4] == b"PK\x03\x04"
@@ -499,7 +511,7 @@ def test_http_download_large_tier_api_only(monkeypatch):
     db._tables["sci_dataset_versions"] = [big]
     client = _http_client(monkeypatch, db)
     r = client.get("/data/v1/science/subseasonal/datasets/1.0.0/download",
-                   headers={"X-Org-Id": "org-1"})
+                   headers={"X-API-Key": "test-key-subseasonal-read"})
     assert r.status_code == 403
     assert "API-only" in r.json()["detail"]
 

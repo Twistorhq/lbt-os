@@ -14,7 +14,7 @@ import json
 import re
 import socket
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from supabase import Client
@@ -81,41 +81,124 @@ _PRIVATE_NETWORKS = [
 
 
 def _assert_safe_url(url: str) -> None:
-    """Raise ValueError if the URL points to a private/internal network address."""
+    """Raise ValueError if the URL points to a private/internal address.
+
+    TW-1952 (Rex finding 7), flows-guard pattern
+    (backend/app/flows/executor.py _safe_webhook_host): EVERY resolved
+    address must be public — one private answer poisons the name, since
+    the HTTP client may pick any of them. Embedded credentials are refused.
+    Residual: DNS-rebinding TOCTOU between this check and the connect is
+    not closed here (same residual as the flows guard); closing it needs
+    connect-to-validated-IP with Host/SNI pinning.
+    """
     try:
         parsed = urlparse(url)
-        if parsed.scheme not in ("http", "https"):
-            raise ValueError("Only HTTP/HTTPS URLs are allowed.")
-        hostname = parsed.hostname
-        if not hostname:
-            raise ValueError("URL is missing a hostname.")
-        ip_str = socket.gethostbyname(hostname)
-        ip = ipaddress.ip_address(ip_str)
-        if any(ip in net for net in _PRIVATE_NETWORKS):
-            raise ValueError("URL resolves to a private/internal network address.")
+    except ValueError:
+        raise ValueError("URL is invalid.")
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError("Only HTTP/HTTPS URLs are allowed.")
+    if parsed.username or parsed.password:
+        raise ValueError("URLs with embedded credentials are not allowed.")
+    hostname = parsed.hostname
+    if not hostname:
+        raise ValueError("URL is missing a hostname.")
+    try:
+        infos = socket.getaddrinfo(
+            hostname, parsed.port or (443 if parsed.scheme == "https" else 80),
+            type=socket.SOCK_STREAM)
     except socket.gaierror:
         raise ValueError("Cannot resolve the URL hostname.")
     except UnicodeError:
         raise ValueError("URL hostname is invalid.")
+    if not infos:
+        raise ValueError("Cannot resolve the URL hostname.")
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            raise ValueError("URL resolves to an invalid address.")
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+            or any(ip in net for net in _PRIVATE_NETWORKS)
+        ):
+            raise ValueError(
+                "URL resolves to a private/internal network address.")
+
+
+_MAX_REDIRECTS = 5
+_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+
+
+async def _guarded_request(
+    method: str,
+    url: str,
+    *,
+    headers: dict | None = None,
+    data: dict | None = None,
+    timeout: float = 12.0,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> httpx.Response:
+    """HTTP request with per-hop SSRF revalidation (TW-1952).
+
+    httpx follow_redirects is OFF: each redirect target is resolved
+    against the current URL, revalidated with _assert_safe_url, and only
+    then requested. https->http downgrade hops are refused, and the hop
+    count is capped. Raises ValueError on a refused hop; the refused
+    target is never requested.
+    """
+    _assert_safe_url(url)
+    current_url = url
+    current_method = method.upper()
+    current_data = data
+    async with httpx.AsyncClient(
+        timeout=timeout, follow_redirects=False, transport=transport
+    ) as client:
+        for _hop in range(_MAX_REDIRECTS + 1):
+            resp = await client.request(
+                current_method, current_url,
+                headers=headers, data=current_data)
+            if resp.status_code not in _REDIRECT_STATUSES:
+                return resp
+            location = resp.headers.get("location")
+            if not location:
+                return resp
+            next_url = urljoin(current_url, location)
+            if (urlparse(current_url).scheme == "https"
+                    and urlparse(next_url).scheme == "http"):
+                raise ValueError("Refusing https-to-http redirect downgrade.")
+            _assert_safe_url(next_url)
+            if resp.status_code in (301, 302, 303) and current_method != "GET":
+                current_method = "GET"
+                current_data = None
+            current_url = next_url
+    raise ValueError("Too many redirects.")
 
 
 # ---------------------------------------------------------------------------
 # Web search + page fetch
 # ---------------------------------------------------------------------------
 
-async def _ddg_search(query: str, max_results: int = 8) -> list[dict]:
+async def _ddg_search(query: str, max_results: int = 8,
+                      transport: httpx.AsyncBaseTransport | None = None) -> list[dict]:
     """DuckDuckGo HTML search — no API key required."""
     try:
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-            resp = await client.post(
-                "https://html.duckduckgo.com/html/",
-                data={"q": query, "b": ""},
-                headers={
-                    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                    "Content-Type": "application/x-www-form-urlencoded",
-                    "Accept": "text/html",
-                },
-            )
+        resp = await _guarded_request(
+            "POST",
+            "https://html.duckduckgo.com/html/",
+            data={"q": query, "b": ""},
+            headers={
+                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Accept": "text/html",
+            },
+            timeout=15.0,
+            transport=transport,
+        )
         html = resp.text
         results = []
 
@@ -148,7 +231,8 @@ async def _ddg_search(query: str, max_results: int = 8) -> list[dict]:
         return []
 
 
-async def _fetch_page_text(url: str, max_chars: int = 4000) -> str:
+async def _fetch_page_text(url: str, max_chars: int = 4000,
+                           transport: httpx.AsyncBaseTransport | None = None) -> str:
     """Fetch a webpage and extract human-readable text, focusing on pricing/service content."""
     # fix #1: SSRF guard — reject internal/private addresses before any network call
     try:
@@ -157,14 +241,16 @@ async def _fetch_page_text(url: str, max_chars: int = 4000) -> str:
         return f"(Skipped: {exc})"
 
     try:
-        async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
-            resp = await client.get(
-                url,
-                headers={
-                    "User-Agent": "Mozilla/5.0 (compatible; LBT-Research/1.0)",
-                    "Accept": "text/html",
-                },
-            )
+        resp = await _guarded_request(
+            "GET",
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (compatible; LBT-Research/1.0)",
+                "Accept": "text/html",
+            },
+            timeout=12.0,
+            transport=transport,
+        )
         html = resp.text
 
         # Strip script/style/nav
