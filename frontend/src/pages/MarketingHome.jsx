@@ -118,7 +118,7 @@ const FAQS = [
   },
   {
     q: 'Is my financial data secure?',
-    a: 'Your credentials are encrypted and tokens never leave our servers. Every query is scoped to your shop alone — your numbers stay yours.',
+    a: 'Your credentials are encrypted and tokens never leave our servers. Every query is scoped to your shop alone, so your numbers stay yours.',
   },
   {
     q: "What if I don't use QuickBooks or HubSpot?",
