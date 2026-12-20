@@ -19,8 +19,23 @@ from ..services.email import send_audit_complete
 router = APIRouter(prefix="/audit", tags=["ai-audit"])
 
 # Plan labels for upsell messaging
-_NEXT_PLAN = {"basic": "Growth ($129/mo)", "pro": "Scale ($299/mo)"}
-_PLAN_NAMES = {"basic": "Starter", "pro": "Growth", "premium": "Scale", "enterprise": "Enterprise"}
+# Upgrade hints point only at plans checkout sells (TW-550 flat trades
+# tiers, locked by the founder 2026-11-16: Trades Starter $299/mo with 20
+# audits, Trades Pro $499/mo unlimited). Legacy plans are grandfathered and
+# no longer sold, so they are never offered as the next step.
+_NEXT_PLAN = {
+    "basic": "Trades Starter ($299/mo)",
+    "pro": "Trades Pro ($499/mo)",
+    "trades_starter": "Trades Pro ($499/mo)",
+}
+_PLAN_NAMES = {
+    "basic": "Starter",
+    "pro": "Growth",
+    "premium": "Scale",
+    "enterprise": "Enterprise",
+    "trades_starter": "Trades Starter",
+    "trades_pro": "Trades Pro",
+}
 
 
 def _audit_limit_detail(plan: str, cap: int) -> str:
