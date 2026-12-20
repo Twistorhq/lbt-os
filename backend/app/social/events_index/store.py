@@ -290,8 +290,13 @@ class SupabaseStore:
         return [self._source_from_row(r) for r in rows]
 
     def save_source(self, source: SourceConfig) -> None:
+        # The pipeline writes back the row it loaded, so `active`
+        # round-trips unchanged for native pipes; the TW-1830
+        # staging bridge is the one caller that deliberately moves
+        # it, mirroring its registry's enabled flag at sync time.
         self.db.table("evt_sources").update(
             {
+                "active": source.active,
                 "consecutive_failures": source.consecutive_failures,
                 "circuit_open_until": _ts(source.circuit_open_until),
                 "last_polled_at": _ts(source.last_polled_at),
