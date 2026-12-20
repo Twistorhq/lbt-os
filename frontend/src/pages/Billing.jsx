@@ -155,6 +155,9 @@ export default function Billing() {
           <div className="section-kicker">Access</div>
           <h1 className="page-title">Billing</h1>
           <p className="page-copy">One flat price per shop. Unlimited techs. Start with a 14-day trial.</p>
+          <p className="mt-1 text-sm text-slate-600" data-testid="money-leak-audit">
+            Prefer a guided start? The $500 Money-Leak Audit is credited toward your setup. Ask us for one.
+          </p>
         </div>
         <div className="flex items-center gap-3">
           <span className="text-sm text-slate-500">Current plan: {org?.plan || 'none'}</span>
