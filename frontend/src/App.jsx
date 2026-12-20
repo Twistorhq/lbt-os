@@ -11,6 +11,7 @@ import MarketingHome from './pages/MarketingHome'
 import AuthCallback from './pages/AuthCallback'
 import Dashboard from './pages/Dashboard'
 import Leads from './pages/Leads'
+import FollowUps from './pages/FollowUps'
 import Sales from './pages/Sales'
 import Customers from './pages/Customers'
 import Expenses from './pages/Expenses'
@@ -266,6 +267,7 @@ export default function App() {
           <Route path="connections" element={<Connections />} />
           <Route path="bi" element={<BI />} />
           <Route path="leads" element={<Leads />} />
+          <Route path="follow-ups" element={<FollowUps />} />
           <Route path="sales" element={<Sales />} />
           <Route path="customers" element={<Customers />} />
           <Route path="expenses" element={<Expenses />} />

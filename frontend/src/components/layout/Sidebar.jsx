@@ -19,6 +19,7 @@ const navGroups = [
     label: 'Records',
     items: [
       { to: '/app/leads', label: 'Leads', icon: '◎' },
+      { to: '/app/follow-ups', label: 'Follow-ups', icon: '↻' },
       { to: '/app/sales', label: 'Sales', icon: '$' },
       { to: '/app/customers', label: 'Customers', icon: '◉' },
       { to: '/app/expenses', label: 'Expenses', icon: '↗' },

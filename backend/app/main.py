@@ -32,6 +32,7 @@ from .flows import router as flows_router
 from .identity import oauth as identity_oauth
 from .identity import router as identity_router
 from .identity import saml as identity_saml
+from .lead_intake.cors import IntakeCORSMiddleware
 from .limiter import limiter
 from .logging_config import configure_logging, request_id_var
 from .notify import router as notify_router
@@ -45,6 +46,7 @@ from .routers import (
     customers,
     expenses,
     integrations,
+    lead_intake,
     leads,
     leak_engine,
     map_overlay,
@@ -106,6 +108,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# Public website-form intake only: open CORS, no credentials (Trades).
+app.add_middleware(IntakeCORSMiddleware)
 
 
 # --- Request ID + access logging ---
@@ -157,6 +161,7 @@ app.include_router(outbound.router, prefix="/api/v1")
 app.include_router(consults.router, prefix="/api/v1")
 app.include_router(organizations.router, prefix="/api/v1")
 app.include_router(leads.router, prefix="/api/v1")
+app.include_router(lead_intake.router, prefix="/api/v1")
 app.include_router(customers.router, prefix="/api/v1")
 app.include_router(sales.router, prefix="/api/v1")
 app.include_router(expenses.router, prefix="/api/v1")
